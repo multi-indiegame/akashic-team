@@ -5,101 +5,91 @@
  * 仕様: https://github.com/multi-indiegame/akashic-external-protocol/blob/main/PROTOCOL.md
  */
 
+import type { MessageEvent } from "@akashic/playlog";
+
+/**
+ * 通知イベントの発行者として使う予約 playerId。
+ *
+ * WHY: XML の名前空間 URI と同じ扱いで、実行基盤の運営者が誰であってもこの文字列の
+ * まま注入する。自分の org 名に置き換えると、その基盤の上でコンテンツが通知を
+ * 受け取れなくなる。
+ */
+export const RESERVED_PLAYER_ID = ":multi-indiegame";
+
 /** `g.game.external` 上のキー */
 export const EXTERNAL_KEY = "team";
 
-/** チームの設定 */
-export interface TeamOptions {
-    /** メンバーに表示されるチーム名 */
-    name: string;
-}
+/** 通知イベントの type */
+export const NOTIFICATION_TYPE = "@multi-indiegame/akashic-team";
 
-/** チームに参加させるプレイヤー */
-export interface TeamPlayer {
-    /** in-game playerId（コンテンツが `ev.player.id` で観測している値） */
-    playerId: string;
+/** この type の payload の版。受信側は完全一致のものだけ採用する */
+export const NOTIFICATION_VERSION = 1;
+
+/**
+ * playlog.EventCode.Message
+ *
+ * WHY: EventCode は const enum で、import type では値として参照できないので数値で持つ。
+ */
+const EVENT_CODE_MESSAGE = 32;
+
+/** 参加するチーム */
+export interface TeamTarget {
+    teamId: string;
+    /** 実行基盤の画面に表示されるチーム名。省略すると teamId が使われる */
+    teamName?: string;
     /**
-     * コンテンツが申告する表示名。任意。
+     * コンテンツが申告する、参加するプレイヤーの表示名。任意。
      *
      * 実行基盤がそのプレイヤーの名前を出せないときに、メンバーを見分ける手がかりと
-     * して使われることがある。検証はされない。
+     * して使われることがある。通知には載らない。
      */
-    name?: string;
+    playerName?: string;
 }
 
-/**
- * 実行基盤が課す上限。
- *
- * **上限を決めるのは実行基盤**で、既定値は何も指定されなかったときに使われる。
- */
-export interface TeamLimits {
-    /** 1 プレイで同時に存在できるチームの数 */
-    teamsPerPlay?: number;
-    /** 1 プレイの所属の総数。1 人が 2 チームに所属していれば 2 と数える */
-    membershipsPerPlay?: number;
-    /** チーム名の長さ（コードポイント数） */
-    teamNameLength?: number;
-    /** playerId の長さ（UTF-16 の符号単位） */
-    playerIdLength?: number;
-    /** コンテンツが申告するプレイヤーの表示名の長さ（コードポイント数） */
-    playerNameLength?: number;
+/** 参加・脱退が成立しなかった理由 */
+export type TeamResultReason =
+    /**
+     * この拡張に対応していない実行基盤か、プレイヤーのいないインスタンス
+     * （アクティブインスタンスなど）。ライブラリが返す
+     */
+    | "NotSupported"
+    /** teamId かチーム名が使えない値だった */
+    | "InvalidTeam"
+    /** 実行基盤が認めなかった */
+    | "Unauthorized"
+    /** 実行基盤が設けている件数上限・レート制限に達した */
+    | "LimitExceeded"
+    /** 上のいずれにも当てはまらない、または理由が分からない */
+    | "Unknown";
+
+export interface TeamResult {
+    ok: boolean;
+    teamId: string;
+    reason?: TeamResultReason;
 }
 
-/** 上限が指定されなかったときの既定値 */
-export const DEFAULT_LIMITS: Required<TeamLimits> = Object.freeze({
-    teamsPerPlay: 50,
-    membershipsPerPlay: 500,
-    teamNameLength: 16,
-    playerIdLength: 64,
-    playerNameLength: 64,
-});
-
-/**
- * 実行基盤が渡してきた上限を読む。
- *
- * WHY: `NaN` をそのまま採ると比較が常に偽になり、上限が効かなくなる。
- */
-export function readLimit(
-    limits: TeamLimits | undefined,
-    name: keyof TeamLimits,
-): number {
-    const value = limits ? limits[name] : undefined;
-    if (typeof value === "number" && isFinite(value) && value >= 0) {
-        return value;
-    }
-    return DEFAULT_LIMITS[name];
+/** `g.game.external.team.join` に渡す引数 */
+export interface JoinRequest {
+    teamId: string;
+    teamName: string;
+    /** 参加するプレイヤー。ライブラリが `g.game.selfId` を入れる */
+    playerId: string;
+    playerName?: string;
+    callback: (result: TeamResult) => void;
 }
 
-/** teamId の形式。半角英数字と `_` `-` `:` を 1〜32 文字 */
-export const TEAM_ID_PATTERN = /^[a-zA-Z0-9_:-]{1,32}$/;
-
-/**
- * 形式には合うが使えない teamId。
- *
- * WHY: 実行基盤が teamId を素のオブジェクトのキーにすると、`__proto__` への代入は
- * プロパティを作らずにプロトタイプを差し替える。
- */
-const RESERVED_TEAM_IDS = ["__proto__"];
-
-export function isValidTeamId(teamId: unknown): teamId is string {
-    return (
-        typeof teamId === "string" &&
-        RESERVED_TEAM_IDS.indexOf(teamId) < 0 &&
-        TEAM_ID_PATTERN.test(teamId)
-    );
+/** `g.game.external.team.leave` に渡す引数 */
+export interface LeaveRequest {
+    teamId: string;
+    /** 脱退するプレイヤー。ライブラリが `g.game.selfId` を入れる */
+    playerId: string;
+    callback: (result: TeamResult) => void;
 }
 
-/**
- * `g.game.external.team` に生えるオブジェクト。
- *
- * WHY: 結果を返す口を置かない。呼ばれるのはアクティブインスタンスだけで、結果を
- * 知らせる画面がない。
- */
+/** `g.game.external.team` に生えるオブジェクト */
 export interface TeamExternal {
-    createTeam: (teamId: string, options: TeamOptions) => void;
-    deleteTeam: (teamId: string) => void;
-    joinTeam: (teamId: string, player: TeamPlayer) => void;
-    leaveTeam: (teamId: string, playerId: string) => void;
+    join: (request: JoinRequest) => void;
+    leave: (request: LeaveRequest) => void;
 }
 
 export interface FunctionSignature {
@@ -116,9 +106,192 @@ export interface ObjectSignature {
 export const UNTRUSTED_SIGNATURE: ObjectSignature = {
     type: "object",
     content: {
-        createTeam: { type: "function", callbackProp: null },
-        deleteTeam: { type: "function", callbackProp: null },
-        joinTeam: { type: "function", callbackProp: null },
-        leaveTeam: { type: "function", callbackProp: null },
+        join: { type: "function", callbackProp: "arguments[0].callback" },
+        leave: { type: "function", callbackProp: "arguments[0].callback" },
     },
 };
+
+// ------------------------------------------------------------ 使える値
+
+/** teamId の形式。半角英数字と `_` `-` `:` を 1〜32 文字 */
+export const TEAM_ID_PATTERN = /^[a-zA-Z0-9_:-]{1,32}$/;
+
+/** チーム名の長さの上限（コードポイント数） */
+export const MAX_TEAM_NAME_LENGTH = 32;
+
+/** 申告される表示名の長さの上限（コードポイント数） */
+export const MAX_PLAYER_NAME_LENGTH = 64;
+
+/**
+ * 形式には合うが使えない teamId。
+ *
+ * WHY: 実行基盤が teamId を素のオブジェクトのキーにすると、`__proto__` への代入は
+ * プロパティを作らずにプロトタイプを差し替える。
+ */
+const RESERVED_TEAM_IDS = ["__proto__"];
+
+/** 制御文字、行区切り、対になっていないサロゲート */
+const UNPRINTABLE =
+    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/;
+
+export function isValidTeamId(teamId: unknown): teamId is string {
+    return (
+        typeof teamId === "string" &&
+        RESERVED_TEAM_IDS.indexOf(teamId) < 0 &&
+        TEAM_ID_PATTERN.test(teamId)
+    );
+}
+
+export function isValidTeamName(teamName: unknown): teamName is string {
+    return isPrintable(teamName, MAX_TEAM_NAME_LENGTH);
+}
+
+/** 申告された表示名を、渡してよい値に揃える。使えない値は申告なしとして扱う */
+export function normalizePlayerName(playerName: unknown): string | undefined {
+    return isPrintable(playerName, MAX_PLAYER_NAME_LENGTH)
+        ? playerName
+        : undefined;
+}
+
+function isPrintable(value: unknown, maxLength: number): value is string {
+    return (
+        typeof value === "string" &&
+        value.trim() !== "" &&
+        !UNPRINTABLE.test(value) &&
+        Array.from(value).length <= maxLength
+    );
+}
+
+// ------------------------------------------------------------ 通知
+
+export type TeamAction = "joined" | "left";
+
+/** 参加・脱退の成立。コンテンツが受け取る値 */
+export interface TeamNotification {
+    teamId: string;
+    teamName: string;
+    playerId: string;
+}
+
+export interface TeamNotificationPayload extends TeamNotification {
+    type: string;
+    version: number;
+    action: TeamAction;
+}
+
+/**
+ * playlog の MessageEvent。
+ *
+ * WHY: AMFlow の sendEvent などへそのまま渡せるよう playlog の型に合わせる。
+ */
+export type NotificationEvent = MessageEvent;
+
+/**
+ * 実行基盤が参加 / 脱退の確定時に注入するイベントを組み立てる。
+ *
+ * `playerId` は実行基盤がコンテンツへ申告している in-game playerId
+ * （コンテンツが `ev.player.id` で観測している値）を渡すこと。
+ */
+export function buildTeamNotificationEvent(
+    action: TeamAction,
+    notification: TeamNotification,
+): NotificationEvent {
+    const payload: TeamNotificationPayload = {
+        type: NOTIFICATION_TYPE,
+        version: NOTIFICATION_VERSION,
+        action: action,
+        teamId: notification.teamId,
+        teamName: notification.teamName,
+        playerId: notification.playerId,
+    };
+    return [EVENT_CODE_MESSAGE, 0, RESERVED_PLAYER_ID, payload];
+}
+
+/** 受信した MessageEvent が自分宛の通知かを判定する。宛先違い・版違いは null */
+export function decodeTeamNotification(
+    senderPlayerId: string | null | undefined,
+    data: unknown,
+): TeamNotificationPayload | null {
+    if (senderPlayerId !== RESERVED_PLAYER_ID) {
+        return null;
+    }
+    if (!data || typeof data !== "object") {
+        return null;
+    }
+    const { type, version, action, teamId, teamName, playerId } = data as {
+        [key: string]: unknown;
+    };
+    if (
+        type !== NOTIFICATION_TYPE ||
+        version !== NOTIFICATION_VERSION ||
+        (action !== "joined" && action !== "left") ||
+        !isValidTeamId(teamId) ||
+        !isValidTeamName(teamName) ||
+        typeof playerId !== "string" ||
+        playerId === ""
+    ) {
+        return null;
+    }
+    return { type, version, action, teamId, teamName, playerId };
+}
+
+// ------------------------------------------------------------ 所属の状態
+
+export interface Team {
+    teamId: string;
+    teamName: string;
+    /** メンバーの in-game playerId。参加した順 */
+    playerIds: string[];
+}
+
+/**
+ * 通知を積み上げた所属の状態。
+ *
+ * チームは最初の参加ででき、メンバーがいなくなると無くなる。
+ */
+export class TeamStore {
+    _teams: Map<string, Team> = new Map();
+
+    /** 通知を取り込む。状態が変わったときだけ true を返す */
+    apply(payload: TeamNotificationPayload): boolean {
+        const { action, teamId, teamName, playerId } = payload;
+        const team = this._teams.get(teamId);
+        const index = team ? team.playerIds.indexOf(playerId) : -1;
+        if (action === "joined") {
+            if (index !== -1) {
+                return false;
+            }
+            if (team) {
+                team.playerIds.push(playerId);
+            } else {
+                this._teams.set(teamId, {
+                    teamId,
+                    teamName,
+                    playerIds: [playerId],
+                });
+            }
+            return true;
+        }
+        if (!team || index === -1) {
+            return false;
+        }
+        team.playerIds.splice(index, 1);
+        if (team.playerIds.length === 0) {
+            this._teams.delete(teamId);
+        }
+        return true;
+    }
+
+    /** すべてのチームのコピー。できた順 */
+    list(): Team[] {
+        return Array.from(this._teams.values()).map((team) => ({
+            teamId: team.teamId,
+            teamName: team.teamName,
+            playerIds: team.playerIds.slice(),
+        }));
+    }
+
+    get(teamId: string): Team | undefined {
+        return this.list().filter((team) => team.teamId === teamId)[0];
+    }
+}
