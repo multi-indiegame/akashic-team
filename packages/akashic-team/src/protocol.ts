@@ -35,8 +35,6 @@ const EVENT_CODE_MESSAGE = 32;
 /** 参加するチーム */
 export interface TeamTarget {
     teamId: string;
-    /** 実行基盤の画面に表示されるチーム名。省略すると teamId が使われる */
-    teamName?: string;
     /**
      * コンテンツが申告する、参加するプレイヤーの表示名。任意。
      *
@@ -46,11 +44,11 @@ export interface TeamTarget {
     playerName?: string;
 }
 
-/** 参加・脱退が成立しなかった理由 */
+/** 要求が成立しなかった理由 */
 export type TeamResultReason =
     /**
      * この拡張に対応していない実行基盤か、プレイヤーのいないインスタンス
-     * （アクティブインスタンスなど）。ライブラリが返す
+     * （アクティブインスタンスなど）での参加・脱退。ライブラリが返す
      */
     | "NotSupported"
     /** teamId かチーム名が使えない値だった */
@@ -71,7 +69,6 @@ export interface TeamResult {
 /** `g.game.external.team.join` に渡す引数 */
 export interface JoinRequest {
     teamId: string;
-    teamName: string;
     /** 参加するプレイヤー。ライブラリが `g.game.selfId` を入れる */
     playerId: string;
     playerName?: string;
@@ -86,10 +83,22 @@ export interface LeaveRequest {
     callback: (result: TeamResult) => void;
 }
 
-/** `g.game.external.team` に生えるオブジェクト */
+/** `g.game.external.team.setTeamName` に渡す引数 */
+export interface SetTeamNameRequest {
+    teamId: string;
+    teamName: string;
+    callback: (result: TeamResult) => void;
+}
+
+/**
+ * `g.game.external.team` に生えるオブジェクト。
+ *
+ * アクティブインスタンスでは `setTeamName` だけが生える。
+ */
 export interface TeamExternal {
-    join: (request: JoinRequest) => void;
-    leave: (request: LeaveRequest) => void;
+    join?: (request: JoinRequest) => void;
+    leave?: (request: LeaveRequest) => void;
+    setTeamName?: (request: SetTeamNameRequest) => void;
 }
 
 export interface FunctionSignature {
@@ -108,6 +117,10 @@ export const UNTRUSTED_SIGNATURE: ObjectSignature = {
     content: {
         join: { type: "function", callbackProp: "arguments[0].callback" },
         leave: { type: "function", callbackProp: "arguments[0].callback" },
+        setTeamName: {
+            type: "function",
+            callbackProp: "arguments[0].callback",
+        },
     },
 };
 
@@ -164,20 +177,27 @@ function isPrintable(value: unknown, maxLength: number): value is string {
 
 // ------------------------------------------------------------ 通知
 
-export type TeamAction = "joined" | "left";
-
 /** 参加・脱退の成立。コンテンツが受け取る値 */
-export interface TeamNotification {
+export interface TeamMembership {
     teamId: string;
-    teamName: string;
     playerId: string;
 }
 
-export interface TeamNotificationPayload extends TeamNotification {
+/** チーム名の登録の成立。コンテンツが受け取る値 */
+export interface TeamNaming {
+    teamId: string;
+    teamName: string;
+}
+
+/** 実行基盤が確定した変化 */
+export type TeamChange =
+    | ({ action: "joined" | "left" } & TeamMembership)
+    | ({ action: "named" } & TeamNaming);
+
+export type TeamNotificationPayload = TeamChange & {
     type: string;
     version: number;
-    action: TeamAction;
-}
+};
 
 /**
  * playlog の MessageEvent。
@@ -187,23 +207,29 @@ export interface TeamNotificationPayload extends TeamNotification {
 export type NotificationEvent = MessageEvent;
 
 /**
- * 実行基盤が参加 / 脱退の確定時に注入するイベントを組み立てる。
+ * 実行基盤が参加・脱退・チーム名の登録の確定時に注入するイベントを組み立てる。
  *
  * `playerId` は実行基盤がコンテンツへ申告している in-game playerId
  * （コンテンツが `ev.player.id` で観測している値）を渡すこと。
  */
 export function buildTeamNotificationEvent(
-    action: TeamAction,
-    notification: TeamNotification,
+    change: TeamChange,
 ): NotificationEvent {
-    const payload: TeamNotificationPayload = {
-        type: NOTIFICATION_TYPE,
-        version: NOTIFICATION_VERSION,
-        action: action,
-        teamId: notification.teamId,
-        teamName: notification.teamName,
-        playerId: notification.playerId,
-    };
+    const envelope = { type: NOTIFICATION_TYPE, version: NOTIFICATION_VERSION };
+    const payload: TeamNotificationPayload =
+        change.action === "named"
+            ? {
+                  ...envelope,
+                  action: change.action,
+                  teamId: change.teamId,
+                  teamName: change.teamName,
+              }
+            : {
+                  ...envelope,
+                  action: change.action,
+                  teamId: change.teamId,
+                  playerId: change.playerId,
+              };
     return [EVENT_CODE_MESSAGE, 0, RESERVED_PLAYER_ID, payload];
 }
 
@@ -224,74 +250,84 @@ export function decodeTeamNotification(
     if (
         type !== NOTIFICATION_TYPE ||
         version !== NOTIFICATION_VERSION ||
-        (action !== "joined" && action !== "left") ||
-        !isValidTeamId(teamId) ||
-        !isValidTeamName(teamName) ||
-        typeof playerId !== "string" ||
-        playerId === ""
+        !isValidTeamId(teamId)
     ) {
         return null;
     }
-    return { type, version, action, teamId, teamName, playerId };
+    if (action === "named") {
+        return isValidTeamName(teamName)
+            ? { type, version, action, teamId, teamName }
+            : null;
+    }
+    if (action === "joined" || action === "left") {
+        return typeof playerId === "string" && playerId !== ""
+            ? { type, version, action, teamId, playerId }
+            : null;
+    }
+    return null;
 }
 
 // ------------------------------------------------------------ 所属の状態
 
 export interface Team {
     teamId: string;
+    /** 登録されたチーム名。登録が無ければ teamId */
     teamName: string;
     /** メンバーの in-game playerId。参加した順 */
     playerIds: string[];
 }
 
 /**
- * 通知を積み上げた所属の状態。
+ * 通知を積み上げた所属とチーム名の状態。
  *
- * チームは最初の参加ででき、メンバーがいなくなると無くなる。
+ * チームは最初の参加ででき、メンバーがいなくなると無くなる。チーム名は teamId への
+ * 紐づけで、メンバーがいなくても残る。
  */
 export class TeamStore {
-    _teams: Map<string, Team> = new Map();
+    _members: Map<string, string[]> = new Map();
+    _names: Map<string, string> = new Map();
 
     /** 通知を取り込む。状態が変わったときだけ true を返す */
-    apply(payload: TeamNotificationPayload): boolean {
-        const { action, teamId, teamName, playerId } = payload;
-        const team = this._teams.get(teamId);
-        const index = team ? team.playerIds.indexOf(playerId) : -1;
-        if (action === "joined") {
-            if (index !== -1) {
+    apply(change: TeamChange): boolean {
+        const { teamId } = change;
+        if (change.action === "named") {
+            if (this.nameOf(teamId) === change.teamName) {
                 return false;
             }
-            if (team) {
-                team.playerIds.push(playerId);
-            } else {
-                this._teams.set(teamId, {
-                    teamId,
-                    teamName,
-                    playerIds: [playerId],
-                });
-            }
+            this._names.set(teamId, change.teamName);
             return true;
         }
-        if (!team || index === -1) {
+        const members = this._members.get(teamId) || [];
+        const index = members.indexOf(change.playerId);
+        if ((change.action === "joined") === (index !== -1)) {
             return false;
         }
-        team.playerIds.splice(index, 1);
-        if (team.playerIds.length === 0) {
-            this._teams.delete(teamId);
+        if (change.action === "joined") {
+            members.push(change.playerId);
+            this._members.set(teamId, members);
+            return true;
+        }
+        members.splice(index, 1);
+        if (members.length === 0) {
+            this._members.delete(teamId);
         }
         return true;
     }
 
     /** すべてのチームのコピー。できた順 */
     list(): Team[] {
-        return Array.from(this._teams.values()).map((team) => ({
-            teamId: team.teamId,
-            teamName: team.teamName,
-            playerIds: team.playerIds.slice(),
+        return Array.from(this._members.keys()).map((teamId) => ({
+            teamId,
+            teamName: this.nameOf(teamId),
+            playerIds: this.membersOf(teamId),
         }));
     }
 
-    get(teamId: string): Team | undefined {
-        return this.list().filter((team) => team.teamId === teamId)[0];
+    membersOf(teamId: string): string[] {
+        return (this._members.get(teamId) || []).slice();
+    }
+
+    nameOf(teamId: string): string {
+        return this._names.get(teamId) || teamId;
     }
 }

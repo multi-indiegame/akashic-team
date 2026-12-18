@@ -3,6 +3,7 @@ import {
     JoinRequest,
     LeaveRequest,
     ObjectSignature,
+    SetTeamNameRequest,
     TeamExternal,
     TeamResult,
     UNTRUSTED_SIGNATURE,
@@ -21,8 +22,9 @@ export {
     RESERVED_PLAYER_ID,
     TEAM_ID_PATTERN,
     Team,
-    TeamAction,
-    TeamNotification,
+    TeamChange,
+    TeamMembership,
+    TeamNaming,
     TeamNotificationPayload,
     TeamResult,
     TeamResultReason,
@@ -52,6 +54,7 @@ export interface ExternalPluginLike {
 
 export type TeamJoinRequest = Omit<JoinRequest, "callback">;
 export type TeamLeaveRequest = Omit<LeaveRequest, "callback">;
+export type TeamNameRequest = Omit<SetTeamNameRequest, "callback">;
 
 /**
  * 実行基盤が実装する側。
@@ -64,41 +67,65 @@ export interface TeamBackend {
     join(request: TeamJoinRequest): Promise<TeamResult>;
     /** 脱退を要求する。参加していないときも ok を返すこと */
     leave(request: TeamLeaveRequest): Promise<TeamResult>;
+    /** チーム名の登録を要求する。すでに登録があれば上書きすること */
+    setTeamName(request: TeamNameRequest): Promise<TeamResult>;
 }
 
 export class TeamPlugin implements ExternalPluginLike {
     name: string = EXTERNAL_KEY;
     untrustedSignature: ObjectSignature = UNTRUSTED_SIGNATURE;
-    _backend: TeamBackend;
+    _backend: Partial<TeamBackend>;
     _pending: Promise<void> = Promise.resolve();
 
-    constructor(backend: TeamBackend) {
+    /**
+     * 省略したメソッドはコンテンツに提供されず、コンテンツからは非対応に見える。
+     * アクティブインスタンスには `setTeamName` だけを渡す。
+     */
+    constructor(backend: Partial<TeamBackend>) {
         this._backend = backend;
     }
 
     onload(game: { external: { [key: string]: unknown } }): void {
-        game.external[EXTERNAL_KEY] = {
-            join: ({ teamId, teamName, playerId, playerName, callback }) =>
+        game.external[EXTERNAL_KEY] = this.createExternal();
+    }
+
+    /** `g.game.external.team` に入れるオブジェクトを作る */
+    createExternal(): TeamExternal {
+        const backend = this._backend;
+        const external: TeamExternal = {};
+        if (backend.join) {
+            external.join = ({ teamId, playerId, playerName, callback }) =>
                 this._request(
                     teamId,
-                    isValidTeamId(teamId) && isValidTeamName(teamName),
+                    isValidTeamId(teamId),
                     () =>
-                        this._backend.join({
+                        backend.join!({
                             teamId,
-                            teamName,
                             playerId,
                             playerName: normalizePlayerName(playerName),
                         }),
                     callback,
-                ),
-            leave: ({ teamId, playerId, callback }) =>
+                );
+        }
+        if (backend.leave) {
+            external.leave = ({ teamId, playerId, callback }) =>
                 this._request(
                     teamId,
                     isValidTeamId(teamId),
-                    () => this._backend.leave({ teamId, playerId }),
+                    () => backend.leave!({ teamId, playerId }),
                     callback,
-                ),
-        } satisfies TeamExternal;
+                );
+        }
+        if (backend.setTeamName) {
+            external.setTeamName = ({ teamId, teamName, callback }) =>
+                this._request(
+                    teamId,
+                    isValidTeamId(teamId) && isValidTeamName(teamName),
+                    () => backend.setTeamName!({ teamId, teamName }),
+                    callback,
+                );
+        }
+        return external;
     }
 
     /**

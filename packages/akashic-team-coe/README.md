@@ -37,7 +37,7 @@ scene.onLoad.add(() => {
     height: 40,
   });
   joinButton.onPointDown.add(() => {
-    team.joinTeam({ teamId: "red", teamName: "赤チーム" });
+    team.joinTeam("red");
   });
   scene.append(joinButton);
 });
@@ -49,13 +49,13 @@ team.onTeamJoined.add(({ teamId, playerId }) => {
 g.game.pushScene(scene);
 ```
 
-`joinTeam()` と `leaveTeam()` は `Scene` の側で呼んでください。`Controller` の中で呼ぶと、プレイヤーのいないインスタンスなので `NotSupported` になります。
+`joinTeam()` と `leaveTeam()` は `Scene` の側で呼んでください。`Controller` の中で呼ぶと、プレイヤーのいないインスタンスなので `NotSupported` になります。`setTeamName()` はどちらからでも呼べます。
 
 所属の参照を含め、ほかの使い方は [`@multi-indiegame/akashic-team`](../akashic-team) と同じです。
 
 ### コマンドの処理から通知を除く
 
-参加・脱退の通知は、コンテンツの `onCommandReceive` にも渡されます。知らない形のコマンドを処理できない場合は、`isTeamCommand()` で除いてください。除いても、所属の更新には影響しません。
+参加・脱退とチーム名の通知は、コンテンツの `onCommandReceive` にも渡されます。知らない形のコマンドを処理できない場合は、`isTeamCommand()` で除いてください。除いても、所属とチーム名の更新には影響しません。
 
 ```javascript
 const { isTeamCommand } = require("@multi-indiegame/akashic-team-coe");

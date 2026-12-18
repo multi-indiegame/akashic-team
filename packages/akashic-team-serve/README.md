@@ -4,7 +4,7 @@
 
 ゲームを作っている方向けです。実行基盤に組み込むには [`@multi-indiegame/akashic-team-plugin`](../akashic-team-plugin) を使ってください。
 
-- `joinTeam()` / `leaveTeam()` が成立し、`onTeamJoined` / `onTeamLeft` が発火します
+- `joinTeam()` / `leaveTeam()` / `setTeamName()` が成立し、`onTeamJoined` などが発火します
 - チームとメンバーを `akashic serve` の画面に表示します
 
 ## セットアップ
@@ -37,9 +37,16 @@ npm install --save-dev @multi-indiegame/akashic-team-serve
 
 ### 3. sandbox.config.js に書く
 
+**`server.external` と `client.external` の両方**に書きます。
+
 ```js
 module.exports = {
   // ... 既存の設定
+  server: {
+    external: {
+      team: require.resolve("@multi-indiegame/akashic-team-serve/server.js"),
+    },
+  },
   client: {
     external: {
       team: require.resolve("@multi-indiegame/akashic-team-serve"),
@@ -76,10 +83,18 @@ akashic serve
 | `Unknown`      | ブラウザのコンソールに出るエラーを確認してください                                                                                       |
 | `ok: true`     | coe を使っている場合は、[`@multi-indiegame/akashic-team-coe`](../akashic-team-coe) を設定しているか確認してください                      |
 
+### アクティブインスタンスで登録したチーム名が表示されない
+
+`server.external` の設定を確認してください。設定してあるのに端末に「チーム名を送れませんでした」と出る場合は、`akashic serve` の URL を環境変数で指定してください。
+
+```sh
+AKASHIC_TEAM_SERVE_ORIGIN=http://localhost:3400 akashic serve --port 3400
+```
+
 ## 本番との違い
 
 - メンバーは playerId で表示されます。本番では、実行基盤が決めた名前が表示されます。`playerName` はこの画面に表示されません
-- チームの数や参加・脱退の頻度に上限はありません。`LimitExceeded` と `Unauthorized` は返りません
+- チームの数や要求の頻度に上限はありません。`LimitExceeded` と `Unauthorized` は返りません
 
 ## ライセンス
 

@@ -2,7 +2,8 @@ import {
     EXTERNAL_KEY,
     Team,
     TeamExternal,
-    TeamNotification,
+    TeamMembership,
+    TeamNaming,
     TeamNotificationPayload,
     TeamResult,
     TeamStore,
@@ -16,8 +17,8 @@ export {
     NOTIFICATION_VERSION,
     RESERVED_PLAYER_ID,
     Team,
-    TeamAction,
-    TeamNotification,
+    TeamMembership,
+    TeamNaming,
     TeamNotificationPayload,
     TeamResult,
     TeamResultReason,
@@ -38,29 +39,22 @@ declare const console: { warn?: (...data: unknown[]) => void } | undefined;
  * 参加の成立。全インスタンスが同一 tick で同一内容を受け取る。
  * 参加に伴ってゲーム状態を変えるときは、ここで行う。
  */
-export const onTeamJoined: g.Trigger<TeamNotification> =
-    new g.Trigger<TeamNotification>();
+export const onTeamJoined: g.Trigger<TeamMembership> =
+    new g.Trigger<TeamMembership>();
 
 /** 脱退の成立。性質は onTeamJoined と同じ */
-export const onTeamLeft: g.Trigger<TeamNotification> =
-    new g.Trigger<TeamNotification>();
+export const onTeamLeft: g.Trigger<TeamMembership> =
+    new g.Trigger<TeamMembership>();
+
+/** チーム名が変わった。性質は onTeamJoined と同じ */
+export const onTeamNameChanged: g.Trigger<TeamNaming> =
+    new g.Trigger<TeamNaming>();
 
 const _store = new TeamStore();
 
-function findExternal(): TeamExternal | null {
+function findExternal(): TeamExternal {
     const external = g.game.external as { [key: string]: unknown } | undefined;
-    if (!external) {
-        return null;
-    }
-    const found = external[EXTERNAL_KEY] as TeamExternal | undefined;
-    if (
-        !found ||
-        typeof found.join !== "function" ||
-        typeof found.leave !== "function"
-    ) {
-        return null;
-    }
-    return found;
+    return ((external && external[EXTERNAL_KEY]) || {}) as TeamExternal;
 }
 
 function handleMessage(ev: g.MessageEvent): void {
@@ -90,12 +84,15 @@ export function acceptTeamNotification(payload: TeamNotificationPayload): void {
     if (!_store.apply(payload)) {
         return;
     }
+    if (payload.action === "named") {
+        onTeamNameChanged.fire({
+            teamId: payload.teamId,
+            teamName: payload.teamName,
+        });
+        return;
+    }
     const trigger = payload.action === "joined" ? onTeamJoined : onTeamLeft;
-    trigger.fire({
-        teamId: payload.teamId,
-        teamName: payload.teamName,
-        playerId: payload.playerId,
-    });
+    trigger.fire({ teamId: payload.teamId, playerId: payload.playerId });
 }
 
 let _bridgeInstalled = false;
@@ -127,7 +124,7 @@ function warnIfNotificationsAreSwallowed(scene: g.Scene): void {
     _warnedAboutSwallowing = true;
     if (typeof console !== "undefined" && console && console.warn) {
         console.warn(
-            "[akashic-team] coe を使ったシーンでは、チームの参加・脱退の通知を" +
+            "[akashic-team] coe を使ったシーンでは、チームの参加・脱退などの通知を" +
                 "受け取れません。@multi-indiegame/akashic-team-coe を" +
                 "導入してください。",
         );
@@ -159,7 +156,8 @@ attachToScene(g.game.scene());
  * ローカルな判断にだけ使い、ゲーム状態をこれで分岐させないこと。
  */
 export function isSupported(): boolean {
-    return findExternal() !== null && !!g.game.selfId;
+    const external = findExternal();
+    return !!external.join && !!external.leave && !!g.game.selfId;
 }
 
 /**
@@ -175,18 +173,20 @@ export function joinTeam(
     team: string | TeamTarget,
     callback?: (result: TeamResult) => void,
 ): void {
-    const target: TeamTarget =
+    const { teamId, playerName: declaredName }: TeamTarget =
         typeof team === "string" ? { teamId: team } : team;
-    const { teamId } = target;
-    request(teamId, callback, (external, playerId, done) => {
-        const playerName = normalizePlayerName(target.playerName);
-        external.join({
-            teamId,
-            teamName: target.teamName === undefined ? teamId : target.teamName,
-            playerId,
-            ...(playerName === undefined ? {} : { playerName }),
-            callback: done,
-        });
+    const playerId = g.game.selfId;
+    const external = findExternal();
+    if (!external.join || !playerId) {
+        notSupported(teamId, callback);
+        return;
+    }
+    const playerName = normalizePlayerName(declaredName);
+    external.join({
+        teamId,
+        playerId,
+        ...(playerName === undefined ? {} : { playerName }),
+        callback: ensureResult(teamId, callback),
     });
 }
 
@@ -200,32 +200,71 @@ export function leaveTeam(
     teamId: string,
     callback?: (result: TeamResult) => void,
 ): void {
-    request(teamId, callback, (external, playerId, done) =>
-        external.leave({ teamId, playerId, callback: done }),
-    );
+    const playerId = g.game.selfId;
+    const external = findExternal();
+    if (!external.leave || !playerId) {
+        notSupported(teamId, callback);
+        return;
+    }
+    external.leave({
+        teamId,
+        playerId,
+        callback: ensureResult(teamId, callback),
+    });
 }
 
-function request(
+/**
+ * チーム名を登録する。すでに登録があれば上書きする。メンバーのいないチームの
+ * 名前も登録できる。
+ *
+ * どのインスタンスからでも、チームのメンバーでなくても呼べる。
+ *
+ * callback はローカル。登録された名前は onTeamNameChanged と {@link teamName} で
+ * 受け取る。
+ */
+export function setTeamName(
+    teamId: string,
+    teamName: string,
+    callback?: (result: TeamResult) => void,
+): void {
+    const external = findExternal();
+    if (!external.setTeamName) {
+        notSupported(teamId, callback);
+        return;
+    }
+    external.setTeamName({
+        teamId,
+        teamName,
+        callback: ensureResult(teamId, callback),
+    });
+}
+
+function notSupported(
     teamId: string,
     callback: ((result: TeamResult) => void) | undefined,
-    send: (
-        external: TeamExternal,
-        playerId: string,
-        done: (result: TeamResult) => void,
-    ) => void,
 ): void {
-    const done = (result: TeamResult): void => {
+    if (callback) {
+        callback({ ok: false, teamId, reason: "NotSupported" });
+    }
+}
+
+function ensureResult(
+    teamId: string,
+    callback: ((result: TeamResult) => void) | undefined,
+): (result: TeamResult) => void {
+    return (result) => {
         if (callback) {
             callback(result || { ok: false, teamId, reason: "Unknown" });
         }
     };
-    const external = findExternal();
-    const playerId = g.game.selfId;
-    if (!external || !playerId) {
-        done({ ok: false, teamId, reason: "NotSupported" });
-        return;
-    }
-    send(external, playerId, done);
+}
+
+/**
+ * チーム名を返す。登録が無ければ teamId をそのまま返す。
+ * 全インスタンスで同じ結果になる
+ */
+export function teamName(teamId: string): string {
+    return _store.nameOf(teamId);
 }
 
 /** メンバーのいるチームをすべて返す。全インスタンスで同じ結果になる */
@@ -252,8 +291,7 @@ export function playerTeams(playerId: string): Team[] {
 
 /** チームのメンバーの playerId を参加した順に返す。全インスタンスで同じ結果になる */
 export function teamMembers(teamId: string): string[] {
-    const team = _store.get(teamId);
-    return team ? team.playerIds : [];
+    return _store.membersOf(teamId);
 }
 
 /** プレイヤーがチームのメンバーか。全インスタンスで同じ結果になる */

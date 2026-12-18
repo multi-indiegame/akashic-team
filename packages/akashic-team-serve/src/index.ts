@@ -2,6 +2,7 @@
  * akashic serve 用の team バックエンド。
  *
  * ゲーム開発者が sandbox.config.js の client.external から参照する。
+ * アクティブインスタンス用（server.external）は server.ts。
  *
  * WHY: akashic serve は client.external に渡された 1 ファイルを、module と exports
  * しか無いスコープで評価する。require() が無いので依存はすべてバンドルする
@@ -11,8 +12,7 @@ import { create, getDock } from "@multi-indiegame/akashic-serve-extension-dock";
 import {
     RESERVED_PLAYER_ID,
     Team,
-    TeamAction,
-    TeamNotification,
+    TeamChange,
     TeamPlugin,
     TeamResult,
     TeamStore,
@@ -78,18 +78,15 @@ function currentPlayId(): string | null {
  * g.game.raiseEvent() では予約 playerId を名乗れない。akashic serve は debug 権限の
  * AMFlow を叩く HTTP API を持つのでそれを使う。
  */
-async function notify(
-    action: TeamAction,
-    notification: TeamNotification,
-): Promise<TeamResult> {
-    const { teamId } = notification;
+async function notify(change: TeamChange): Promise<TeamResult> {
+    const { teamId } = change;
     const res = await fetch(
         `/api/public/v1/plays/${currentPlayId() ?? "latest"}/playlog`,
         {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                events: [buildTeamNotificationEvent(action, notification)],
+                events: [buildTeamNotificationEvent(change)],
             }),
         },
     );
@@ -103,18 +100,12 @@ async function notify(
 }
 
 const plugin = new TeamPlugin({
-    join: ({ teamId, teamName, playerId }) =>
-        notify("joined", {
-            teamId,
-            teamName: shared.teams.get(teamId)?.teamName ?? teamName,
-            playerId,
-        }),
+    join: ({ teamId, playerId }) =>
+        notify({ action: "joined", teamId, playerId }),
     leave: ({ teamId, playerId }) =>
-        notify("left", {
-            teamId,
-            teamName: shared.teams.get(teamId)?.teamName ?? teamId,
-            playerId,
-        }),
+        notify({ action: "left", teamId, playerId }),
+    setTeamName: ({ teamId, teamName }) =>
+        notify({ action: "named", teamId, teamName }),
 });
 
 // ------------------------------------------------------------ 所属の追跡
@@ -311,8 +302,4 @@ if (!attach()) {
     }, 200);
 }
 
-export default () => {
-    const game = { external: {} as { [key: string]: unknown } };
-    plugin.onload(game);
-    return game.external[plugin.name];
-};
+export default () => plugin.createExternal();

@@ -1,5 +1,5 @@
 /*
- * src/index.ts → lib/index.js。
+ * src/index.ts → lib/index.js（ブラウザ）、src/server.ts → lib/server.js（Node.js）。
  *
  * WHY: akashic serve は client.external にパスを渡された 1 ファイルを、
  * module と exports しか無いスコープで評価する。require() が無いので、
@@ -21,21 +21,36 @@ const esbuild = require("esbuild");
 
 const root = path.join(__dirname, "..");
 
-esbuild
-    .build({
+const common = {
+    bundle: true,
+    charset: "utf8",
+    legalComments: "none",
+};
+const banner = (source) => ({
+    js: `/* このファイルは ${source} から生成されています。直接編集しないこと。 */`,
+});
+
+Promise.all([
+    esbuild.build({
+        ...common,
         entryPoints: [path.join(root, "src", "index.ts")],
         outfile: path.join(root, "lib", "index.js"),
-        bundle: true,
         format: "iife",
         globalName: "__teamServeModule",
         target: "es2018",
-        charset: "utf8",
-        legalComments: "none",
-        banner: {
-            js: "/* このファイルは src/index.ts から生成されています。直接編集しないこと。 */",
-        },
+        banner: banner("src/index.ts"),
         footer: {
             js: "module.exports = __teamServeModule.default;",
         },
-    })
-    .catch(() => process.exit(1));
+    }),
+    esbuild.build({
+        ...common,
+        entryPoints: [path.join(root, "src", "server.ts")],
+        outfile: path.join(root, "lib", "server.js"),
+        platform: "node",
+        format: "cjs",
+        target: "node18",
+        external: ["@akashic/akashic-cli-serve"],
+        banner: banner("src/server.ts"),
+    }),
+]).catch(() => process.exit(1));
