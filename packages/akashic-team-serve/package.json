@@ -5,10 +5,6 @@
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
-    "./server.js": {
-      "types": "./lib/server.d.ts",
-      "default": "./lib/server.js"
-    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -20,7 +16,7 @@
   ],
   "scripts": {
     "clean": "rimraf ./lib",
-    "build": "npm run clean && tsc -p ./ && tsc -p ./tsconfig.plugin.json && node ./scripts/build-plugin.js",
+    "build": "npm run clean && tsc -p ./ && node ./scripts/build.js",
     "prepublishOnly": "npm run build"
   },
   "repository": {
@@ -34,20 +30,9 @@
     "akashic-extension"
   ],
   "license": "MIT",
-  "dependencies": {
-    "@multi-indiegame/akashic-team-plugin": "^1.0.0"
-  },
-  "peerDependencies": {
-    "@akashic/akashic-cli-serve": "*"
-  },
-  "peerDependenciesMeta": {
-    "@akashic/akashic-cli-serve": {
-      "optional": true
-    }
-  },
   "devDependencies": {
     "@multi-indiegame/akashic-serve-extension-dock": "^1.0.0",
-    "@types/node": "^24.12.2",
+    "@multi-indiegame/akashic-team-plugin": "^1.0.0",
     "esbuild": "^0.25.0",
     "rimraf": "^6.0.1",
     "typescript": "^5.7.2"

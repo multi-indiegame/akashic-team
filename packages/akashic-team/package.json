@@ -1,7 +1,7 @@
 {
   "name": "@multi-indiegame/akashic-team",
   "version": "1.0.0",
-  "description": "チームの所属を実行基盤へ伝えるための Akashic Engine 拡張ライブラリ（コンテンツ側）",
+  "description": "ゲーム内のチームを扱うための Akashic Engine 拡張ライブラリ（コンテンツ側）",
   "main": "lib/index.js",
   "typings": "lib/index.d.ts",
   "exports": {

@@ -1,13 +1,13 @@
 {
-  "name": "@multi-indiegame/akashic-team-serve-coe",
-  "version": "0.1.0",
-  "description": "coe コンテンツで、チームの所属を akashic serve の画面で確認するための実行基盤の代役（experimental）",
+  "name": "@multi-indiegame/akashic-team-coe",
+  "version": "1.0.0",
+  "description": "coe コンテンツで @multi-indiegame/akashic-team を動かすためのアダプタ",
   "main": "lib/index.js",
+  "typings": "lib/index.d.ts",
   "exports": {
-    ".": "./lib/index.js",
-    "./server.js": {
-      "types": "./lib/server.d.ts",
-      "default": "./lib/server.js"
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -20,24 +20,26 @@
   ],
   "scripts": {
     "clean": "rimraf ./lib",
-    "build": "npm run clean && tsc -p ./ && node ./scripts/copy-plugin.js",
+    "build": "npm run clean && tsc -p ./",
     "prepublishOnly": "npm run build"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/multi-indiegame/akashic-team.git",
-    "directory": "packages/akashic-team-serve-coe"
+    "directory": "packages/akashic-team-coe"
   },
   "keywords": [
     "akashic",
-    "akashic-serve",
+    "akashic-extension",
     "coe"
   ],
   "license": "MIT",
-  "dependencies": {
-    "@multi-indiegame/akashic-team-serve": "^1.0.0"
+  "peerDependencies": {
+    "@multi-indiegame/akashic-team": "^1.0.0"
   },
   "devDependencies": {
+    "@akashic/akashic-engine": "~3.21.3",
+    "@multi-indiegame/akashic-team": "^1.0.0",
     "rimraf": "^6.0.1",
     "typescript": "^5.7.2"
   },
