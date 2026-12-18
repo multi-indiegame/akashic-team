@@ -149,7 +149,7 @@ if (
 
 - `myTeams()` の結果は画面によって異なります。自分の所属の表示など、その画面だけの処理に使ってください。勝敗の判定などゲームの進行には、ほかの関数を使ってください
 - このライブラリが送る MessageEvent は、ゲームの `onMessage` にも渡されます。`ev.data.type` は `@multi-indiegame/akashic-team` です。知らない `type` は無視してください
-- スナップショットから起動したインスタンスには、それより前の参加・脱退とチーム名が反映されません。スナップショットを使うゲームでは、所属をゲーム側の変数で管理してください
+- スナップショットを使うゲームでは、所属情報をスナップショットに含めてください。[`serializeState()` と `deserializeState()`](#スナップショット) を使います
 
 ## メンバーに表示される情報
 
@@ -194,6 +194,32 @@ team.joinTeam({ teamId: "red", playerName: "ゲスト123" });
 | `teamName(teamId)`               | 登録されたチーム名。登録が無ければ `teamId`                |
 
 チームは `{ teamId, teamName, playerIds }` の形です。
+
+### スナップショット
+
+| 関数                      | 内容                                                              |
+| ------------------------- | ----------------------------------------------------------------- |
+| `serializeState()`        | 現在の所属とチーム名を、スナップショットに含められる形で返す      |
+| `deserializeState(state)` | 所属とチーム名を、`serializeState()` を呼んだ時点の状態に復元する |
+
+```javascript
+// 保存
+g.game.requestSaveSnapshot(() => {
+  return { snapshot: { team: team.serializeState() } };
+});
+
+// 復元（main スクリプト）
+module.exports = (param) => {
+  if (param.snapshot) {
+    team.deserializeState(param.snapshot.team);
+  }
+  // ...
+};
+```
+
+復元では `onTeamJoined` などは発火しません。人数などの表示は、復元したあとに `teams()` や `teamMembers()` の値で作ってください。
+
+スナップショットの使い方は、[Akashic Engine のチュートリアル](https://akashic-games.github.io/tutorial/v3/multiplay/snapshot.html)を参照してください。
 
 ## 使える値
 
