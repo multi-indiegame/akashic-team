@@ -32,7 +32,9 @@ akashic install @multi-indiegame/akashic-team
 const team = require("@multi-indiegame/akashic-team");
 
 // 表示するチーム名を登録する
-team.setTeamName("red", "赤チーム");
+if (g.game.isActiveInstance()) {
+  team.setTeamName("red", "赤チーム");
+}
 
 // 参加ボタン。ローカルエンティティなので、押した人の画面だけで実行される
 const joinButton = new g.FilledRect({
@@ -89,31 +91,39 @@ if (teamId) {
 
 ### チーム名を登録する
 
-`setTeamName()` で、`teamId` に表示用の名前をつけます。**どのインスタンスからでも、メンバーでないプレイヤーの画面からでも呼べます。** 登録しなければ `teamId` がそのまま表示されます。
+`setTeamName()` で、`teamId` に表示用の名前をつけます。登録しなければ `teamId` がそのまま表示されます。
 
-何度でも登録でき、最後に登録した名前になります。参加の前でも後でもかまいません。全員が脱退しても、登録した名前は残ります。
+最初の名前は、アクティブインスタンスで登録します。
 
 ```javascript
-// 代表のプレイヤーが決めた名前にする。renameButton は、その人の画面にだけ出すローカルエンティティ
+scene.onLoad.add(() => {
+  if (g.game.isActiveInstance()) {
+    team.setTeamName("red", "赤チーム");
+    team.setTeamName("blue", "青チーム");
+  }
+});
+```
+
+プレイヤーがチーム名を決めるゲームでは、ボタンが押されたときに変更します。チームのメンバーでなくても変更できます。
+
+```javascript
+const renameButton = new g.FilledRect({
+  scene,
+  local: true,
+  touchable: true,
+  cssColor: "gray",
+  width: 120,
+  height: 40,
+});
 renameButton.onPointDown.add(() => {
-  team.setTeamName("red", inputName);
+  team.setTeamName("red", "レッドドラゴンズ");
 });
-
-// 名前が変わった。全インスタンスが同じタイミングで受け取る
-team.onTeamNameChanged.add(({ teamId, teamName }) => {
-  // ...
-});
+scene.append(renameButton);
 ```
 
-**プレイの途中で名前を変えるゲームでは、最初の名前をアクティブインスタンスだけで登録してください。** 途中から参加したプレイヤーの画面では、ゲームが最初から実行し直されます。全員の画面で実行される場所に最初の名前の登録があると、そのたびに最初の名前へ戻ります。
+何度でも変更でき、最後に登録した名前になります。全員が脱退しても、登録した名前は残ります。変更を受け取って画面を更新するには、[`onTeamNameChanged`](#onteamnamechanged) を使ってください。
 
-```javascript
-if (g.game.isActiveInstance()) {
-  team.setTeamName("red", "赤チーム");
-}
-```
-
-名前を途中で変えないゲームでは、全員の画面で実行される場所で登録してかまいません。
+> **プレイヤーの画面からチーム名を変更するときは、ローカルイベント（ローカルエンティティのボタンが押されたときなど）をきっかけにしてください。** それ以外の場所で変更すると、途中参加やリロードのときに、意図しないタイミングで名前が上書きされます。
 
 ### ゲームの状態は `onTeamJoined` / `onTeamLeft` で変える
 

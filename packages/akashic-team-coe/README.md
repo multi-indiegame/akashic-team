@@ -49,7 +49,9 @@ team.onTeamJoined.add(({ teamId, playerId }) => {
 g.game.pushScene(scene);
 ```
 
-`joinTeam()` と `leaveTeam()` は `Scene` の側で呼んでください。`Controller` の中で呼ぶと、プレイヤーのいないインスタンスなので `NotSupported` になります。`setTeamName()` はどちらからでも呼べます。
+`joinTeam()` と `leaveTeam()` は `Scene` の側で呼んでください。`Controller` の中で呼ぶと、プレイヤーのいないインスタンスなので `NotSupported` になります。
+
+`setTeamName()` は `Controller` の中でも呼べます。最初のチーム名は `Controller` で登録してください。
 
 所属の参照を含め、ほかの使い方は [`@multi-indiegame/akashic-team`](../akashic-team) と同じです。
 
