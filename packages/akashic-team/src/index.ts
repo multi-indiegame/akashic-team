@@ -50,6 +50,15 @@ export interface TeamTarget {
     playerName?: string;
 }
 
+/**
+ * {@link serializeState} が返す値。JSON として妥当な値だけを含む。
+ * 中身を直接読み書きせず、{@link deserializeState} に渡すこと。
+ */
+export interface TeamStateSerialization {
+    members: { teamId: string; members: TeamMember[] }[];
+    names: TeamNaming[];
+}
+
 /** プレイヤーが参加した。全インスタンスが同じタイミングで受け取る */
 export const onTeamJoined: g.Trigger<TeamMembership> =
     new g.Trigger<TeamMembership>();
@@ -190,6 +199,53 @@ export function teamName(teamId: string): string {
     return _names.get(teamId) || teamId;
 }
 
+// ------------------------------------------------------------ スナップショット
+
+/**
+ * 現在の所属とチーム名を、スナップショットに含められる形で返す。
+ *
+ * `g.game.requestSaveSnapshot()` に渡す関数の中で呼ぶこと。
+ */
+export function serializeState(): TeamStateSerialization {
+    return {
+        members: Array.from(_members.entries()).map(([teamId, members]) => ({
+            teamId,
+            members: copyMembers(members),
+        })),
+        names: Array.from(_names.entries()).map(([teamId, teamName]) => ({
+            teamId,
+            teamName,
+        })),
+    };
+}
+
+/**
+ * 所属とチーム名を {@link serializeState} を呼んだ時点の状態に戻す。
+ *
+ * {@link onTeamJoined} などのトリガーは発火しない。
+ */
+export function deserializeState(state: TeamStateSerialization): void {
+    if (
+        !state ||
+        !Array.isArray(state.members) ||
+        !Array.isArray(state.names)
+    ) {
+        warn("deserializeState(): serializeState() の値ではありません");
+        return;
+    }
+    _members.clear();
+    _names.clear();
+    state.members.forEach(({ teamId, members }) =>
+        _members.set(teamId, copyMembers(members)),
+    );
+    state.names.forEach(({ teamId, teamName }) => _names.set(teamId, teamName));
+    report();
+}
+
+function copyMembers(members: TeamMember[]): TeamMember[] {
+    return members.map((member) => ({ ...member }));
+}
+
 // ------------------------------------------------------------ 受信
 
 /**
@@ -273,7 +329,7 @@ function report(): void {
     const states = Array.from(_members.entries()).map(([teamId, members]) => ({
         teamId,
         name: teamName(teamId),
-        members: members.map((member) => ({ ...member })),
+        members: copyMembers(members),
     }));
     // WHY: 例外が伝わると、このインスタンスだけ onTeamJoined などが発火せず、
     // ほかのインスタンスとゲームの状態がずれる
