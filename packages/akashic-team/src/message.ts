@@ -29,6 +29,8 @@ export function decodeTeamMessage(data: unknown): TeamMessage | null {
     if (!data || typeof data !== "object") {
         return null;
     }
+    // WHY: 送信者との照合はしない。所属は、コンテンツが自分で送る MessageEvent と
+    // 同じ信頼の範囲で扱う（AGENTS.md）
     const message = data as TeamMessage;
     if (
         message.type !== MESSAGE_TYPE ||

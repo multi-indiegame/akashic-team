@@ -275,7 +275,13 @@ function report(): void {
         name: teamName(teamId),
         members: members.map((member) => ({ ...member })),
     }));
-    team.update(states);
+    // WHY: 例外が伝わると、このインスタンスだけ onTeamJoined などが発火せず、
+    // ほかのインスタンスとゲームの状態がずれる
+    try {
+        team.update(states);
+    } catch (err) {
+        warn(`実行基盤へ所属を伝えられませんでした: ${String(err)}`);
+    }
 }
 
 function handleMessage(ev: g.MessageEvent): void {
