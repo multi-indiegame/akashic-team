@@ -4,8 +4,7 @@
 
 ゲームを作っている方向けです。実行基盤に組み込むには [`@multi-indiegame/akashic-team-plugin`](../akashic-team-plugin) を使ってください。
 
-- `joinTeam()` / `leaveTeam()` / `setTeamName()` が成立し、`onTeamJoined` などが発火します
-- チームとメンバーを `akashic serve` の画面に表示します
+チームとメンバーを `akashic serve` の画面に表示します。参加・脱退そのものは、このパッケージが無くても `akashic serve` で動きます。
 
 ## セットアップ
 
@@ -37,16 +36,9 @@ npm install --save-dev @multi-indiegame/akashic-team-serve
 
 ### 3. sandbox.config.js に書く
 
-**`server.external` と `client.external` の両方**に書きます。
-
 ```js
 module.exports = {
   // ... 既存の設定
-  server: {
-    external: {
-      team: require.resolve("@multi-indiegame/akashic-team-serve/server.js"),
-    },
-  },
   client: {
     external: {
       team: require.resolve("@multi-indiegame/akashic-team-serve"),
@@ -74,27 +66,14 @@ akashic serve
 
 複数のプレイヤーで試すときは、ウィンドウを追加で開いてください。
 
-参加しても表示が変わらないときは、`joinTeam()` の callback の結果を確認してください。
+参加しても表示が変わらないときは、次を確認してください。
 
-| 結果           | 対処                                                                                                                                     |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `NotSupported` | `sandbox.config.js` の設定と、[プレイヤーの画面で呼んでいるか](../akashic-team#参加脱退するのは呼んだ画面のプレイヤー)を確認してください |
-| `InvalidTeam`  | [使える値](../akashic-team#使える値)に合わせてください                                                                                   |
-| `Unknown`      | ブラウザのコンソールに出るエラーを確認してください                                                                                       |
-| `ok: true`     | coe を使っている場合は、[`@multi-indiegame/akashic-team-coe`](../akashic-team-coe) を設定しているか確認してください                      |
-
-### アクティブインスタンスで登録したチーム名が表示されない
-
-`server.external` の設定を確認してください。設定してあるのに端末に「チーム名を送れませんでした」と出る場合は、`akashic serve` の URL を環境変数で指定してください。
-
-```sh
-AKASHIC_TEAM_SERVE_ORIGIN=http://localhost:3400 akashic serve --port 3400
-```
+- ブラウザのコンソールに `[akashic-team]` の警告が出ていないか
+- coe を使っている場合は、[`@multi-indiegame/akashic-team-coe`](../akashic-team-coe) を設定しているか
 
 ## 本番との違い
 
-- メンバーは playerId で表示されます。本番では、実行基盤が決めた名前が表示されます。`playerName` はこの画面に表示されません
-- チームの数や要求の頻度に上限はありません。`LimitExceeded` と `Unauthorized` は返りません
+ゲームが申告した表示名と playerId をそのまま表示します。本番では、実行基盤が決めた名前が表示されます。
 
 ## ライセンス
 

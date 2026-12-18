@@ -2,37 +2,27 @@
  * akashic serve 用の team バックエンド。
  *
  * ゲーム開発者が sandbox.config.js の client.external から参照する。
- * アクティブインスタンス用（server.external）は server.ts。
  *
  * WHY: akashic serve は client.external に渡された 1 ファイルを、module と exports
  * しか無いスコープで評価する。require() が無いので依存はすべてバンドルする
  * （scripts/build.js）。
+ *
+ * WHY: 所属は全インスタンスで同じになるので、画面で動いているインスタンスから
+ * 受け取ったものをそのまま表示する。途中から開いた画面でも、ゲームが最新の状態に
+ * 追いつけば表示も追いつく。
  */
 import { create, getDock } from "@multi-indiegame/akashic-serve-extension-dock";
 import {
-    RESERVED_PLAYER_ID,
-    Team,
-    TeamChange,
+    TeamMember,
     TeamPlugin,
-    TeamResult,
-    TeamStore,
-    buildTeamNotificationEvent,
-    decodeTeamNotification,
+    TeamState,
 } from "@multi-indiegame/akashic-team-plugin";
-
-interface GameContentLike {
-    onTick?: {
-        add(handler: (arg: { events?: unknown[] } | undefined) => void): void;
-    };
-}
 
 /** akashic serve がページに出しているもののうち、使う部分だけ */
 interface ServeGlobals {
     store?: {
         /** id はコンテンツから見た `g.game.selfId` と一致する */
         player?: { id?: string } | null;
-        currentLocalInstance?: { gameContent?: GameContentLike } | null;
-        currentPlay?: { playId?: number | string } | null;
     } | null;
 }
 
@@ -41,10 +31,10 @@ interface ServeGlobals {
  * 最初に登録したコピーだけ。状態を window に置いて全部のコピーで共有する。
  */
 interface SharedState {
-    teams: TeamStore;
-    playId: string | null;
+    teams: TeamState[];
     render: () => void;
-    attached: WeakSet<GameContentLike>;
+    /** いま画面で動いているインスタンスに渡した external */
+    current: object | null;
 }
 
 const host = window as unknown as {
@@ -56,149 +46,18 @@ const host = window as unknown as {
 let body: HTMLElement | null = null;
 
 const shared: SharedState = (host.__akashicTeamServe ??= {
-    teams: new TeamStore(),
-    playId: null,
+    teams: [],
     render,
-    attached: new WeakSet<GameContentLike>(),
+    current: null,
 });
 
 function store() {
     return (host.akashicServe ?? host.__testbed)?.store;
 }
 
-function currentPlayId(): string | null {
-    const raw = store()?.currentPlay?.playId;
-    return raw == null ? null : String(raw);
-}
-
-// ------------------------------------------------------------ 要求と通知
-
-/**
- * WHY: 通知は playlog に載って全インスタンスへ配られなければならない。
- * g.game.raiseEvent() では予約 playerId を名乗れない。akashic serve は debug 権限の
- * AMFlow を叩く HTTP API を持つのでそれを使う。
- */
-async function notify(change: TeamChange): Promise<TeamResult> {
-    const { teamId } = change;
-    const res = await fetch(
-        `/api/public/v1/plays/${currentPlayId() ?? "latest"}/playlog`,
-        {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                events: [buildTeamNotificationEvent(change)],
-            }),
-        },
-    );
-    if (!res.ok) {
-        console.error(
-            `[akashic-team-serve] akashic serve の playlog API が ${res.status} を返しました`,
-        );
-        return { ok: false, teamId, reason: "Unknown" };
-    }
-    return { ok: true, teamId };
-}
-
-const plugin = new TeamPlugin({
-    join: ({ teamId, playerId }) =>
-        notify({ action: "joined", teamId, playerId }),
-    leave: ({ teamId, playerId }) =>
-        notify({ action: "left", teamId, playerId }),
-    setTeamName: ({ teamId, teamName }) =>
-        notify({ action: "named", teamId, teamName }),
-});
-
-// ------------------------------------------------------------ 所属の追跡
-
-/**
- * WHY: coe コンテンツでは、通知は Controller の broadcast() に載せ替えられて
- * playerId の無い MessageEvent として流れる。
- */
-function accept(event: unknown): void {
-    if (!Array.isArray(event)) {
-        return;
-    }
-    const payload = decodeTeamNotification(
-        event[2] ?? RESERVED_PLAYER_ID,
-        event[3],
-    );
-    if (payload && shared.teams.apply(payload)) {
-        shared.render();
-    }
-}
-
-function attach(): boolean {
-    const content = store()?.currentLocalInstance?.gameContent;
-    if (!content?.onTick) {
-        return false;
-    }
-    const playId = currentPlayId();
-    if (playId !== shared.playId) {
-        shared.playId = playId;
-        shared.teams = new TeamStore();
-        shared.render();
-    }
-    if (!shared.attached.has(content)) {
-        shared.attached.add(content);
-        void follow(content, playId);
-    }
-    return true;
-}
-
-/** onTick に繋ぐ前に流れた分を playlog から拾い、その後は onTick で追う */
-async function follow(
-    content: GameContentLike,
-    playId: string | null,
-): Promise<void> {
-    let waiting: unknown[] | null = [];
-    content.onTick!.add((arg) => {
-        for (const event of arg?.events ?? []) {
-            if (waiting) {
-                waiting.push(event);
-            } else {
-                accept(event);
-            }
-        }
-    });
-    const past = playId == null ? [] : await fetchPastEvents(playId);
-    if (playId === shared.playId) {
-        // WHY: 両方に含まれるイベントがあっても、同じ並びを続けて適用した最後の
-        // 状態は変わらない
-        past.concat(waiting).forEach(accept);
-    }
-    waiting = null;
-}
-
-async function fetchPastEvents(playId: string): Promise<unknown[]> {
-    try {
-        const res = await fetch(`/api/plays/${playId}/playlog`);
-        if (res.ok) {
-            const { tickList } = (await res.json()) as { tickList?: unknown };
-            return collectEvents(tickList);
-        }
-    } catch (_err) {
-        // 以降の参加・脱退は onTick で追える
-    }
-    return [];
-}
-
-/**
- * WHY: playlog の形は cli-serve の内部の取り決めで、版によって変わりうる。
- * 通知らしい配列を拾い、decodeTeamNotification に判定させる。
- */
-function collectEvents(value: unknown, depth = 0): unknown[] {
-    if (!Array.isArray(value) || depth > 6) {
-        return [];
-    }
-    if (
-        typeof value[0] === "number" &&
-        value[3] !== null &&
-        typeof value[3] === "object" &&
-        !Array.isArray(value[3])
-    ) {
-        return [value];
-    }
-    return value.flatMap((child) => collectEvents(child, depth + 1));
+function show(teams: TeamState[]): void {
+    shared.teams = teams;
+    shared.render();
 }
 
 // ------------------------------------------------------------ 画面
@@ -209,9 +68,11 @@ function render(): void {
     }
     const scrollTop = body.scrollTop;
     const selfId = store()?.player?.id ?? null;
-    const teams = shared.teams.list();
+    const { teams } = shared;
     const joined = teams.filter(
-        (team) => selfId !== null && team.playerIds.includes(selfId),
+        (team) =>
+            selfId !== null &&
+            team.members.some((member) => member.playerId === selfId),
     );
     body.textContent = "";
     body.append(
@@ -232,7 +93,7 @@ function heading(text: string): HTMLElement {
 }
 
 function teamList(
-    teams: Team[],
+    teams: TeamState[],
     selfId: string | null,
     emptyText: string,
 ): HTMLElement {
@@ -244,7 +105,7 @@ function teamList(
         );
     }
     const list = create("div", {});
-    for (const { teamId, teamName, playerIds } of teams) {
+    for (const { teamId, name, members } of teams) {
         const row = create("div", {
             borderLeft: "3px solid #4a7bd0",
             padding: "2px 0 2px 8px",
@@ -256,17 +117,19 @@ function teamList(
                 "div",
                 { fontWeight: "600" },
                 {
-                    textContent: `${teamName}（${teamId}） ${playerIds.length}人`,
+                    textContent: `${name}（${teamId}） ${members.length}人`,
                 },
             ),
-            ...playerIds.map((playerId) =>
+            ...members.map((member) =>
                 create(
                     "div",
                     {},
                     {
                         textContent:
-                            playerId +
-                            (playerId === selfId ? "（このプレイヤー）" : ""),
+                            memberLabel(member) +
+                            (member.playerId === selfId
+                                ? "（このプレイヤー）"
+                                : ""),
                     },
                 ),
             ),
@@ -274,6 +137,10 @@ function teamList(
         list.append(row);
     }
     return list;
+}
+
+function memberLabel({ playerId, name }: TeamMember): string {
+    return name === undefined ? playerId : `${name} [${playerId}]`;
 }
 
 getDock().register({
@@ -294,12 +161,16 @@ getDock().register({
     },
 });
 
-if (!attach()) {
-    const timer = setInterval(() => {
-        if (attach()) {
-            clearInterval(timer);
-        }
-    }, 200);
-}
-
-export default () => plugin.createExternal();
+export default () => {
+    const plugin = new TeamPlugin({
+        update: (teams) => {
+            // WHY: 新しいプレイへ切り替えた直後に、前のプレイから呼ばれうる
+            if (shared.current === plugin) {
+                show(teams);
+            }
+        },
+    });
+    shared.current = plugin;
+    show([]);
+    return plugin.createExternal();
+};

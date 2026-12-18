@@ -2,7 +2,7 @@
 
 [`@akashic-extension/coe`](https://github.com/akashic-games/coe) を使ったコンテンツで、[`@multi-indiegame/akashic-team`](../akashic-team) を動かすためのアダプタ。
 
-**coe の `Scene` を使うコンテンツでは、このアダプタが必要です。** 無い場合、`joinTeam()` の callback が `ok: true` を返しても所属は変わらず、`onTeamJoined` も発火しません。
+**coe の `Scene` を使うコンテンツでは、このアダプタが必要です。** 無い場合、`joinTeam()` を呼んでも所属は変わらず、`onTeamJoined` も発火しません。
 
 ## インストール
 
@@ -26,7 +26,6 @@ attachCoeController(controller);
 
 const scene = new coe.Scene({ game: g.game, controller });
 
-// 参加ボタン。押した人の画面だけで実行される
 scene.onLoad.add(() => {
   const joinButton = new g.FilledRect({
     scene,
@@ -49,15 +48,18 @@ team.onTeamJoined.add(({ teamId, playerId }) => {
 g.game.pushScene(scene);
 ```
 
-`joinTeam()` と `leaveTeam()` は `Scene` の側で呼んでください。`Controller` の中で呼ぶと、プレイヤーのいないインスタンスなので `NotSupported` になります。
+どちらで呼ぶかは、関数によって異なります。
 
-`setTeamName()` は `Controller` の中でも呼べます。最初のチーム名は `Controller` で登録してください。
+| 呼ぶ場所     | 関数                                                                    |
+| ------------ | ----------------------------------------------------------------------- |
+| `Scene`      | `joinTeam()`、`leaveTeam()`、プレイヤーが変更するときの `setTeamName()` |
+| `Controller` | `clearTeam()`、最初の名前を登録するときの `setTeamName()`               |
 
 所属の参照を含め、ほかの使い方は [`@multi-indiegame/akashic-team`](../akashic-team) と同じです。
 
-### コマンドの処理から通知を除く
+### コマンドの処理から除く
 
-参加・脱退とチーム名の通知は、コンテンツの `onCommandReceive` にも渡されます。知らない形のコマンドを処理できない場合は、`isTeamCommand()` で除いてください。除いても、所属とチーム名の更新には影響しません。
+このライブラリが送る内容は、コンテンツの `onCommandReceive` にも渡されます。知らない形のコマンドを処理できない場合は、`isTeamCommand()` で除いてください。除いても、所属とチーム名の更新には影響しません。
 
 ```javascript
 const { isTeamCommand } = require("@multi-indiegame/akashic-team-coe");

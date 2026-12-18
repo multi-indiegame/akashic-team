@@ -16,8 +16,6 @@
   },
   "files": [
     "lib",
-    "protocol.js",
-    "protocol.d.ts",
     "akashic-lib.json",
     "package.json",
     "CHANGELOG.md",
@@ -41,12 +39,8 @@
   "license": "MIT",
   "devDependencies": {
     "@akashic/akashic-engine": "~3.21.3",
-    "@akashic/playlog": "~3.3.0",
     "rimraf": "^6.0.1",
     "typescript": "^5.7.2"
-  },
-  "peerDependencies": {
-    "@akashic/playlog": "^3.3.0"
   },
   "publishConfig": {
     "access": "public"

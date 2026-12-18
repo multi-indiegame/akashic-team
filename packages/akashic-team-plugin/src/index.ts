@@ -1,12 +1,11 @@
 import {
     EXTERNAL_KEY,
-    JoinRequest,
-    LeaveRequest,
     ObjectSignature,
-    SetTeamNameRequest,
     TeamExternal,
-    TeamResult,
+    TeamMember,
+    TeamState,
     UNTRUSTED_SIGNATURE,
+    isValidPlayerId,
     isValidTeamId,
     isValidTeamName,
     normalizePlayerName,
@@ -16,24 +15,11 @@ export {
     EXTERNAL_KEY,
     MAX_PLAYER_NAME_LENGTH,
     MAX_TEAM_NAME_LENGTH,
-    NOTIFICATION_TYPE,
-    NOTIFICATION_VERSION,
-    NotificationEvent,
-    RESERVED_PLAYER_ID,
     TEAM_ID_PATTERN,
-    Team,
-    TeamChange,
-    TeamMembership,
-    TeamNaming,
-    TeamNotificationPayload,
-    TeamResult,
-    TeamResultReason,
-    TeamStore,
-    buildTeamNotificationEvent,
-    decodeTeamNotification,
+    TeamMember,
+    TeamState,
     isValidTeamId,
     isValidTeamName,
-    normalizePlayerName,
 } from "@multi-indiegame/akashic-team/protocol";
 
 /**
@@ -52,36 +38,22 @@ export interface ExternalPluginLike {
     ): void;
 }
 
-export type TeamJoinRequest = Omit<JoinRequest, "callback">;
-export type TeamLeaveRequest = Omit<LeaveRequest, "callback">;
-export type TeamNameRequest = Omit<SetTeamNameRequest, "callback">;
-
-/**
- * 実行基盤が実装する側。
- *
- * 可否の判定・所属の保存・メンバーへの表示・通知の注入はすべて実装側の責務。
- * このプラグインは呼び出しを橋渡しするだけで、セキュリティ境界ではない。
- */
+/** 実行基盤が実装する側。所属の保存とメンバーへの表示は実装側の責務 */
 export interface TeamBackend {
-    /** 参加を要求する。すでに参加しているときも ok を返すこと */
-    join(request: TeamJoinRequest): Promise<TeamResult>;
-    /** 脱退を要求する。参加していないときも ok を返すこと */
-    leave(request: TeamLeaveRequest): Promise<TeamResult>;
-    /** チーム名の登録を要求する。すでに登録があれば上書きすること */
-    setTeamName(request: TeamNameRequest): Promise<TeamResult>;
+    /**
+     * 所属かチーム名が変わるたびに、メンバーのいる**全チームの現在の状態**を受け取る。
+     *
+     * 差分ではないので、受け取った内容で置き換えればよい。
+     */
+    update(teams: TeamState[]): void;
 }
 
 export class TeamPlugin implements ExternalPluginLike {
     name: string = EXTERNAL_KEY;
     untrustedSignature: ObjectSignature = UNTRUSTED_SIGNATURE;
-    _backend: Partial<TeamBackend>;
-    _pending: Promise<void> = Promise.resolve();
+    _backend: TeamBackend;
 
-    /**
-     * 省略したメソッドはコンテンツに提供されず、コンテンツからは非対応に見える。
-     * アクティブインスタンスには `setTeamName` だけを渡す。
-     */
-    constructor(backend: Partial<TeamBackend>) {
+    constructor(backend: TeamBackend) {
         this._backend = backend;
     }
 
@@ -91,63 +63,52 @@ export class TeamPlugin implements ExternalPluginLike {
 
     /** `g.game.external.team` に入れるオブジェクトを作る */
     createExternal(): TeamExternal {
-        const backend = this._backend;
-        const external: TeamExternal = {};
-        if (backend.join) {
-            external.join = ({ teamId, playerId, playerName, callback }) =>
-                this._request(
-                    teamId,
-                    isValidTeamId(teamId),
-                    () =>
-                        backend.join!({
-                            teamId,
-                            playerId,
-                            playerName: normalizePlayerName(playerName),
-                        }),
-                    callback,
-                );
-        }
-        if (backend.leave) {
-            external.leave = ({ teamId, playerId, callback }) =>
-                this._request(
-                    teamId,
-                    isValidTeamId(teamId),
-                    () => backend.leave!({ teamId, playerId }),
-                    callback,
-                );
-        }
-        if (backend.setTeamName) {
-            external.setTeamName = ({ teamId, teamName, callback }) =>
-                this._request(
-                    teamId,
-                    isValidTeamId(teamId) && isValidTeamName(teamName),
-                    () => backend.setTeamName!({ teamId, teamName }),
-                    callback,
-                );
-        }
-        return external;
+        return {
+            update: (teams) => this._backend.update(normalizeTeams(teams)),
+        };
     }
+}
 
-    /**
-     * WHY: 参加の直後に脱退したとき、通信の前後で順序が入れ替わると参加したままに
-     * なる。前の要求の結果を待ってから次を送る。
-     */
-    _request(
-        teamId: string,
-        valid: boolean,
-        send: () => Promise<TeamResult>,
-        callback: (result: TeamResult) => void,
-    ): void {
-        if (!valid) {
-            callback({ ok: false, teamId, reason: "InvalidTeam" });
-            return;
+/**
+ * WHY: コンテンツは拡張ライブラリを通さずに `g.game.external.team` を呼べる。
+ * 想定外の値で実行基盤の処理が例外にならないよう、形の合うものだけを写し取る。
+ */
+function normalizeTeams(teams: unknown): TeamState[] {
+    const result: Map<string, TeamState> = new Map();
+    for (const team of toArray<TeamState>(teams)) {
+        if (
+            !team ||
+            !isValidTeamId(team.teamId) ||
+            !isValidTeamName(team.name)
+        ) {
+            continue;
         }
-        const unknown: TeamResult = { ok: false, teamId, reason: "Unknown" };
-        const result = this._pending.then(send).then(
-            (value) => value || unknown,
-            () => unknown,
-        );
-        this._pending = result.then(() => {});
-        void result.then(callback);
+        const { teamId, name } = team;
+        const members: Map<string, TeamMember> = new Map();
+        for (const member of toArray<TeamMember>(team.members)) {
+            if (!member || !isValidPlayerId(member.playerId)) {
+                continue;
+            }
+            const { playerId } = member;
+            const playerName = normalizePlayerName(member.name);
+            members.set(
+                playerId,
+                playerName === undefined
+                    ? { playerId }
+                    : { playerId, name: playerName },
+            );
+        }
+        if (members.size > 0) {
+            result.set(teamId, {
+                teamId,
+                name,
+                members: Array.from(members.values()),
+            });
+        }
     }
+    return Array.from(result.values());
+}
+
+function toArray<T>(value: unknown): (T | null | undefined)[] {
+    return Array.isArray(value) ? value : [];
 }

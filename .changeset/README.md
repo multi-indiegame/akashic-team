@@ -21,7 +21,7 @@ changeset が要るのは、npm に publish されるファイルが変わると
 Changesets が自動で bump します。それが依存側にとっても破壊的変更になるときは、
 依存側の bump も changeset で明示してください。
 
-`packages/akashic-team/src/protocol.ts` は全パッケージが共有しています。
+`packages/akashic-team/src/protocol.ts` は本体とプラグインが共有しています。
 ここを変えたときは、影響の及ぶ範囲を確かめて changeset を選んでください。
 
 ### serve は依存をバンドルしています

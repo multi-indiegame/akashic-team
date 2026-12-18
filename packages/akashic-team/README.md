@@ -6,7 +6,7 @@
 
 チームの範囲は 1 回のプレイの中だけです。プレイが終わるとチームも無くなります。
 
-**この拡張に対応していない実行基盤では、チームに参加できません。** `joinTeam()` は `NotSupported` を返し、所属は変わりません。
+この拡張に対応していない実行基盤でも、ゲームの中のチームは同じように動きます。ゲーム画面の外の表示だけが出ません。
 
 ## インストール
 
@@ -28,15 +28,13 @@ akashic install @multi-indiegame/akashic-team
 
 ## 使い方
 
+### チームに参加する
+
+ゲームの参加ボタンが押されたときに、チームにも参加させます。
+
 ```javascript
 const team = require("@multi-indiegame/akashic-team");
 
-// 表示するチーム名を登録する
-if (g.game.isActiveInstance()) {
-  team.setTeamName("red", "赤チーム");
-}
-
-// 参加ボタン。ローカルエンティティなので、押した人の画面だけで実行される
 const joinButton = new g.FilledRect({
   scene,
   local: true,
@@ -46,11 +44,17 @@ const joinButton = new g.FilledRect({
   height: 40,
 });
 joinButton.onPointDown.add(() => {
+  g.game.raiseEvent(new g.MessageEvent({ type: "join" })); // ゲームの参加処理
   team.joinTeam("red");
 });
 scene.append(joinButton);
+```
 
-// 参加・脱退が成立した。全インスタンスが同じタイミングで受け取る
+`joinTeam()` に playerId は渡しません。ボタンを押した画面のプレイヤーが参加します。
+
+参加は、全インスタンスに同じタイミングで反映されます。参加に合わせてゲームの状態を変えるときは、`onTeamJoined` を使ってください。
+
+```javascript
 team.onTeamJoined.add(({ teamId, playerId }) => {
   // redCountLabel は人数を表示する g.Label
   redCountLabel.text = `赤: ${team.teamMembers("red").length}人`;
@@ -61,33 +65,31 @@ team.onTeamLeft.add(({ teamId, playerId }) => {
 });
 ```
 
-チームを作る・削除する操作はありません。メンバーが 1 人でもいればチームがあり、全員が脱退すると無くなります。
+チームを作る操作はありません。メンバーが 1 人でもいればチームがあり、いなくなると無くなります。
 
-### 参加・脱退するのは、呼んだ画面のプレイヤー
-
-`joinTeam()` と `leaveTeam()` に playerId は渡しません。**実行した画面のプレイヤー（`g.game.selfId`）が参加・脱退します。**
-
-全員の画面で実行される場所で呼ぶと、全員が参加します。特定のプレイヤーだけを参加させるときは、上の例のようにローカルエンティティから呼ぶか、`g.game.selfId` と比べてください。
+### チームから脱退する
 
 ```javascript
-scene.onMessage.add((ev) => {
-  if (ev.data.type === "join-red" && ev.player.id === g.game.selfId) {
-    team.joinTeam("red");
-  }
+leaveButton.onPointDown.add(() => {
+  team.leaveTeam("red");
 });
 ```
 
-ゲームがチーム分けを決めるときも、各プレイヤーの画面で自分のチームに参加させます。
+プレイヤーがゲームから離れても、自動では脱退しません。
+
+### 全員を脱退させる
+
+何回も続けて遊ぶゲームで、次の回の参加を受け付け直すときなどは、`clearTeam()` でメンバーを全員脱退させます。
 
 ```javascript
-// assignments は全インスタンスで同じ内容の { playerId: teamId }
-const teamId = assignments[g.game.selfId];
-if (teamId) {
-  team.joinTeam(teamId);
+function startNextRound() {
+  team.clearTeam("red");
+  team.clearTeam("blue");
+  // ...
 }
 ```
 
-アクティブインスタンスのように、プレイヤーのいないインスタンスでは何も起きません。
+`clearTeam()` はアクティブインスタンスでだけ実行されます。全インスタンスで実行される場所にそのまま書いてください。メンバー全員の分の `onTeamLeft` が発火します。登録したチーム名は残ります。
 
 ### チーム名を登録する
 
@@ -121,19 +123,7 @@ renameButton.onPointDown.add(() => {
 scene.append(renameButton);
 ```
 
-何度でも変更でき、最後に登録した名前になります。全員が脱退しても、登録した名前は残ります。変更を受け取って画面を更新するには、[`onTeamNameChanged`](#onteamnamechanged) を使ってください。
-
-> **プレイヤーの画面からチーム名を変更するときは、ローカルイベント（ローカルエンティティのボタンが押されたときなど）をきっかけにしてください。** それ以外の場所で変更すると、途中参加やリロードのときに、意図しないタイミングで名前が上書きされます。
-
-### ゲームの状態は `onTeamJoined` / `onTeamLeft` で変える
-
-`joinTeam()` を呼んだ時点では、まだ参加していません。得点表への追加や人数の更新は、`onTeamJoined` と `onTeamLeft` の中で行ってください。
-
-|                                                                                 | 性質                                               | 使いみち                             |
-| ------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------ |
-| `onTeamJoined` / `onTeamLeft` / `onTeamNameChanged`                             | 全インスタンスが同じタイミングで同じ内容を受け取る | ゲームの状態の変更                   |
-| `teams()` / `playerTeams()` / `teamMembers()` / `isTeamMember()` / `teamName()` | 全インスタンスで同じ結果になる                     | ゲームの進行、勝敗の判定             |
-| `joinTeam()` などの callback、`myTeams()`、`isSupported()`                      | ローカル。インスタンスごとに結果が異なる           | ボタンの表示など、その画面だけの表示 |
+何度でも変更でき、最後に登録した名前になります。変更を受け取って画面を更新するには、[`onTeamNameChanged`](#onteamnamechanged) を使ってください。
 
 ### 所属を調べる
 
@@ -153,13 +143,13 @@ if (
 }
 ```
 
-### 脱退とチームの解散
+## 注意点
 
-```javascript
-team.leaveTeam("red");
-```
+> **プレイヤーの画面からの参加・脱退・チーム名の変更は、ローカルイベント（ローカルエンティティのボタンが押されたときなど）をきっかけにしてください。** それ以外の場所で呼ぶと、途中参加やリロードのときに、意図しないタイミングで参加・脱退したり、名前が上書きされたりします。
 
-プレイヤーがゲームから離れても、自動では脱退しません。チームをまとめて解散するときは、全員の画面で実行される場所で `leaveTeam()` を呼んでください。画面を閉じているプレイヤーは脱退しないので、進行から外すプレイヤーはゲーム側でも管理してください。
+- `myTeams()` の結果は画面によって異なります。自分の所属の表示など、その画面だけの処理に使ってください。勝敗の判定などゲームの進行には、ほかの関数を使ってください
+- このライブラリが送る MessageEvent は、ゲームの `onMessage` にも渡されます。`ev.data.type` は `@multi-indiegame/akashic-team` です。知らない `type` は無視してください
+- スナップショットから起動したインスタンスには、それより前の参加・脱退とチーム名が反映されません。スナップショットを使うゲームでは、所属をゲーム側の変数で管理してください
 
 ## メンバーに表示される情報
 
@@ -171,55 +161,33 @@ team.joinTeam({ teamId: "red", playerName: "ゲスト123" });
 
 ## API
 
-### `joinTeam(team, callback?)`
+### 操作
 
-実行した画面のプレイヤーをチームに参加させます。`team` は `teamId` の文字列か、次のオブジェクトです。
+| 関数                            | 内容                                             | 呼べるインスタンス     |
+| ------------------------------- | ------------------------------------------------ | ---------------------- |
+| `joinTeam(team)`                | この画面のプレイヤーをチームに参加させる         | プレイヤーの画面       |
+| `leaveTeam(teamId)`             | この画面のプレイヤーをチームから脱退させる       | プレイヤーの画面       |
+| `clearTeam(teamId)`             | メンバーを全員脱退させる                         | アクティブインスタンス |
+| `setTeamName(teamId, teamName)` | チーム名を登録する。すでに登録があれば上書きする | すべて                 |
 
-| 項目         | 内容                                                                               |
-| ------------ | ---------------------------------------------------------------------------------- |
-| `teamId`     | チームを区別する id                                                                |
-| `playerName` | 実行基盤がプレイヤーの名前を出せないときの表示名。省略できます。通知には載りません |
+`joinTeam()` の `team` は、`teamId` の文字列か `{ teamId, playerName }` です。
 
-### `leaveTeam(teamId, callback?)`
-
-実行した画面のプレイヤーをチームから脱退させます。
-
-### `setTeamName(teamId, teamName, callback?)`
-
-チーム名を登録します。すでに登録があれば上書きします。
-
-### callback の結果
-
-`{ ok, teamId, reason? }` を受け取ります。すでに参加しているチームへの参加、参加していないチームからの脱退、同じ名前の登録も `ok: true` になります。このとき `onTeamJoined` などは発火しません。
-
-| `reason`        | 意味                                                                             |
-| --------------- | -------------------------------------------------------------------------------- |
-| `NotSupported`  | 対応していない実行基盤、またはプレイヤーのいないインスタンスで参加・脱退を呼んだ |
-| `InvalidTeam`   | `teamId` か `teamName` が[使える値](#使える値)に合わない                         |
-| `Unauthorized`  | 実行基盤が認めなかった                                                           |
-| `LimitExceeded` | 実行基盤が設けている上限（チームの数、要求の頻度など）に達した                   |
-| `Unknown`       | 上のいずれにも当てはまらない、または理由が分からない                             |
-
-### `isSupported()`
-
-このインスタンスから参加・脱退できるかを返します。参加ボタンを出すかどうかの判断に使えます。アクティブインスタンスでは、`setTeamName()` を使えるときも `false` になります。
+呼べないインスタンスでは何も起きません。[使える値](#使える値)に合わない `teamId` とチーム名は無視され、コンソールに警告が出ます。
 
 ### `onTeamJoined` / `onTeamLeft`
 
-参加・脱退の成立を知らせる `g.Trigger` です。`{ teamId, playerId }` を受け取ります。
-
-実行基盤の側で確定した参加・脱退も通知されることがあります。`joinTeam()` や `leaveTeam()` を呼んだかどうかに関わらず、両方のハンドラを登録してください。
+参加・脱退を知らせる `g.Trigger` です。`{ teamId, playerId }` を受け取ります。すでに参加しているチームへの参加と、参加していないチームからの脱退では発火しません。
 
 ### `onTeamNameChanged`
 
 チーム名が変わったことを知らせる `g.Trigger` です。`{ teamId, teamName }` を受け取ります。
 
-### 所属とチーム名の参照
+### 参照
 
 | 関数                             | 返す値                                                     |
 | -------------------------------- | ---------------------------------------------------------- |
 | `myTeams()`                      | この画面のプレイヤーが所属しているチーム。いなければ空配列 |
-| `teams()`                        | すべてのチーム                                             |
+| `teams()`                        | メンバーのいるすべてのチーム                               |
 | `playerTeams(playerId)`          | そのプレイヤーが所属しているチーム                         |
 | `teamMembers(teamId)`            | メンバーの playerId。参加した順。チームが無ければ空配列    |
 | `isTeamMember(teamId, playerId)` | メンバーなら `true`                                        |
@@ -232,16 +200,12 @@ team.joinTeam({ teamId: "red", playerName: "ゲスト123" });
 | 種類         | 制限                                                             |
 | ------------ | ---------------------------------------------------------------- |
 | `teamId`     | 半角英数字と `_` `-` `:` を 1〜32 文字。`__proto__` は使えません |
-| `teamName`   | 32 文字まで。空文字と改行は不可                                  |
+| チーム名     | 32 文字まで。空文字と改行は不可                                  |
 | `playerName` | 64 文字まで。改行は不可。合わないときは無視されます              |
-
-## 制限
-
-- **スナップショットから起動したインスタンスには、それより前の参加・脱退とチーム名が反映されません。** スナップショットを使うコンテンツでは、`teams()` の結果をスナップショットに保存し、所属をゲーム側の変数で管理してください
 
 ## 動作確認
 
-`akashic serve` で確かめるには、[@multi-indiegame/akashic-team-serve](../akashic-team-serve) を設定してください。設定しない場合、`joinTeam()` はつねに `NotSupported` を返します。
+`akashic serve` では、設定なしで参加・脱退を試せます。チームとメンバーを画面で確かめるには、[@multi-indiegame/akashic-team-serve](../akashic-team-serve) を設定してください。
 
 ## 実行基盤の連携機能
 

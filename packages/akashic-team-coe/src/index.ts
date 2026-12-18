@@ -1,9 +1,7 @@
 import {
-    RESERVED_PLAYER_ID,
-    TeamNotificationPayload,
-    acceptTeamNotification,
-    decodeTeamNotification,
-    markNotificationBridgeInstalled,
+    acceptTeamMessage,
+    decodeTeamMessage,
+    markMessageBridgeInstalled,
 } from "@multi-indiegame/akashic-team";
 
 /*
@@ -11,8 +9,8 @@ import {
  * tick に載せない。全インスタンスへ届く経路は Controller の broadcast() だけ
  * なので、このアダプタが次の 2 つを担う。
  *
- *   送信: アクションとして届いた通知を検証し、そのまま broadcast する
- *   受信: コマンドとして届いた通知を拡張ライブラリの状態へ取り込む
+ *   送信: アクションとして届いたメッセージを、そのまま broadcast する
+ *   受信: コマンドとして届いたメッセージを、拡張ライブラリの状態へ取り込む
  *
  * WHY: coe そのものには依存しない。依存すると利用側と coe の版を揃える必要が
  * 出るうえ、このアダプタが使うのは Trigger と broadcast() という形だけである。
@@ -22,15 +20,9 @@ import {
 /** このアダプタが使う Controller の形。coe の COEController が満たす。 */
 export interface CoeControllerLike {
     onActionReceive: {
-        add(handler: (action: CoeActionLike) => void): void;
+        add(handler: (action: { data?: unknown }) => void): void;
     };
     broadcast(data: unknown, priority?: number): void;
-}
-
-/** このアダプタが使う Action の形。 */
-export interface CoeActionLike {
-    player?: { id?: string } | null;
-    data?: unknown;
 }
 
 interface CommandTriggerLike {
@@ -41,13 +33,13 @@ interface CommandTriggerLike {
 let _controllerAttached = false;
 
 /**
- * 受け取ったコマンドが、チームの参加・脱退の通知か判定する。
+ * 受け取ったコマンドかアクションの内容が、チームの拡張ライブラリのものか判定する。
  *
- * コンテンツのコマンド処理が未知の型を受け取ると困る場合、これで早期リターンする。
- * アダプタは別途自分で受け取っているので、ここで弾いても通知は失われない。
+ * コンテンツの処理が未知の型を受け取ると困る場合、これで早期リターンする。
+ * アダプタは別途自分で受け取っているので、ここで弾いても所属は更新される。
  */
-export function isTeamCommand(command: unknown): boolean {
-    return decodeCommand(command) !== null;
+export function isTeamCommand(data: unknown): boolean {
+    return decodeTeamMessage(data) !== null;
 }
 
 /**
@@ -69,27 +61,18 @@ export function attachCoeController(controller: CoeControllerLike): void {
     _controllerAttached = true;
 
     controller.onActionReceive.add((action) => {
-        // NOTE: broadcast() は playerId を落とすので、発行者を検証できるのは
-        // ここだけである。
-        const payload = decodeTeamNotification(
-            action && action.player ? action.player.id : null,
-            action ? action.data : null,
-        );
-        if (payload) {
-            controller.broadcast(payload);
+        const message = decodeTeamMessage(action && action.data);
+        if (message) {
+            controller.broadcast(message);
         }
     });
 }
 
 function handleCommand(command: unknown): void {
-    const payload = decodeCommand(command);
-    if (payload) {
-        acceptTeamNotification(payload);
+    const message = decodeTeamMessage(command);
+    if (message) {
+        acceptTeamMessage(message);
     }
-}
-
-function decodeCommand(command: unknown): TeamNotificationPayload | null {
-    return decodeTeamNotification(RESERVED_PLAYER_ID, command);
 }
 
 /**
@@ -110,6 +93,6 @@ function attachToScene(scene: g.Scene | undefined): void {
     trigger.add(handleCommand);
 }
 
-markNotificationBridgeInstalled();
+markMessageBridgeInstalled();
 g.game.onSceneChange.add(attachToScene);
 attachToScene(g.game.scene());

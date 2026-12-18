@@ -1,7 +1,7 @@
 {
   "name": "@multi-indiegame/akashic-team-coe",
   "version": "1.0.0",
-  "description": "coe コンテンツで @multi-indiegame/akashic-team の通知を受け取るためのアダプタ",
+  "description": "coe コンテンツで @multi-indiegame/akashic-team を動かすためのアダプタ",
   "main": "lib/index.js",
   "typings": "lib/index.d.ts",
   "exports": {

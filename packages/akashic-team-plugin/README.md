@@ -1,6 +1,6 @@
 # @multi-indiegame/akashic-team-plugin
 
-コンテンツが [@multi-indiegame/akashic-team](../akashic-team) で要求したチームへの参加・脱退とチーム名の登録を、コンテンツ実行基盤が受け付けるためのプラグイン。
+コンテンツが [@multi-indiegame/akashic-team](../akashic-team) で扱うチームの所属を、コンテンツ実行基盤が受け取るためのプラグイン。
 
 実行基盤の開発者向けです。ゲームを作る方は [@multi-indiegame/akashic-team](../akashic-team) を、`akashic serve` での動作確認には [@multi-indiegame/akashic-team-serve](../akashic-team-serve) を使ってください。
 
@@ -12,54 +12,15 @@ npm install @multi-indiegame/akashic-team-plugin
 
 ## 組み込み方
 
-### プレイヤーの画面
-
-`agv.AkashicGameView` に登録します。
+**アクティブインスタンスの `g.game.external.team` に入れます。** headless-driver の `RunnerV3` では `externalValue` に渡します。
 
 ```typescript
 import { TeamPlugin } from "@multi-indiegame/akashic-team-plugin";
 
-view.registerExternalPlugin(
-  new TeamPlugin({
-    async join({ teamId, playerId, playerName }) {
-      const res = await postToYourServer("/team/join", {
-        playId,
-        teamId,
-        playerName,
-      });
-      return res.ok
-        ? { ok: true, teamId }
-        : { ok: false, teamId, reason: "LimitExceeded" };
-    },
-    async leave({ teamId, playerId }) {
-      const res = await postToYourServer("/team/leave", { playId, teamId });
-      return res.ok
-        ? { ok: true, teamId }
-        : { ok: false, teamId, reason: "Unknown" };
-    },
-    async setTeamName({ teamId, teamName }) {
-      const res = await postToYourServer("/team/name", {
-        playId,
-        teamId,
-        teamName,
-      });
-      return res.ok
-        ? { ok: true, teamId }
-        : { ok: false, teamId, reason: "Unknown" };
-    },
-  }),
-);
-```
-
-### アクティブインスタンス
-
-チーム名の登録だけを受け付けます。`join` と `leave` は渡さないでください。headless-driver の `RunnerV3` では `externalValue` に渡します。
-
-```typescript
 const plugin = new TeamPlugin({
-  async setTeamName({ teamId, teamName }) {
-    await saveTeamName(playId, teamId, teamName);
-    return { ok: true, teamId };
+  update(teams) {
+    // [{ teamId: "red", name: "赤チーム", members: [{ playerId: "u_123", name: "たろう" }] }]
+    saveTeams(playId, teams);
   },
 });
 
@@ -70,72 +31,43 @@ const runner = new RunnerV3({
 });
 ```
 
-### 通知の注入
-
-参加・脱退・チーム名の登録を確定したら、サーバーからプレイへ通知を注入します。**通知を注入するまで、コンテンツの中の所属とチーム名は変わりません。**
-
-```typescript
-import { buildTeamNotificationEvent } from "@multi-indiegame/akashic-team-plugin";
-
-amflow.sendEvent(
-  buildTeamNotificationEvent({ action: "joined", teamId, playerId }),
-);
-amflow.sendEvent(
-  buildTeamNotificationEvent({ action: "named", teamId, teamName }),
-);
-```
+所属を決めるのはコンテンツです。参加・脱退はコンテンツの中の MessageEvent で確定し、実行基盤には結果だけが伝わります。実行基盤からコンテンツへの通知はありません。
 
 ## 実行基盤が満たすこと
 
-[akashic-external-protocol](https://github.com/multi-indiegame/akashic-external-protocol/blob/main/PROTOCOL.md) に加えて、この拡張は次を求めます。
+[akashic-external-protocol](https://github.com/multi-indiegame/akashic-external-protocol/blob/main/PROTOCOL.md) 6.B の「実効化」として、この拡張は次を求めます。
 
-- **参加・脱退するプレイヤーは、サーバー側の認証情報から決める。** 渡された `playerId` は照合だけに使い、一致しなければ `Unauthorized` を返す
-- 所属とチーム名をサーバーに保存し、変わったときだけ通知を注入する。すでに参加しているチームへの参加、参加していないチームからの脱退、同じチーム名の登録は、通知を注入せずに `ok: true` を返す
-- 確定した順番のとおりに通知を注入する
-- 通知の `playerId` には、コンテンツへ申告している in-game playerId（`g.game.selfId` の値）を使う
-- チーム名は最後に登録されたものを使い、登録が無ければ `teamId` を使う。登録は、メンバーでないプレイヤーとアクティブインスタンスからも受け付ける。メンバーのいないチームの名前も保存する
-- チームの数、所属の数、登録できるチーム名の数、要求の頻度に上限を設け、超えたら `LimitExceeded` を返す
-- 所属しているチームの名前とメンバーを、そのメンバー本人に表示し、参加・脱退とチーム名の変更をプレイ中に反映する。ほかのチームの情報は表示しない
-
-`teamId` とチーム名の形式はプラグインが検証しますが、クライアント側の検証です。サーバーでも `isValidTeamId()` と `isValidTeamName()` で検証してください。
+- **所属しているチームの名前とメンバーを、そのメンバー本人に表示する。** 参加・脱退・チーム名の変更は、プレイ中に反映する
+- 所属していないチームの情報は表示しない
 
 ## 受け取った値の扱い
 
-- `playerName` は、コンテンツが申告した検証していない値です。権限の判定や本人の特定には使わず、実行基盤が確認した名前と区別できる形で表示してください
+- `playerId` は、実行基盤がコンテンツへ申告している in-game playerId です。コンテンツが渡した文字列なので、実在の参加者とは限りません
+- メンバーの `name` は、コンテンツが申告した検証していない値です。権限の判定や本人の特定には使わず、実行基盤が確認した名前と区別できる形で表示してください
 - 名前の公開に同意していないプレイヤーの、アカウント名やアカウントを特定できる id を、メンバー一覧に含めないでください
-- チーム名と `playerName` は、テキストとしてエスケープしてください
+- チーム名と `name` は、テキストとしてエスケープしてください
+- チームとメンバーの数に上限はありません。保存や送信の量を抑えるには、実行基盤の側で切り詰めてください
 
 ## API
 
 ### `new TeamPlugin(backend)`
 
-| `backend` のメソッド                      | 呼ばれるとき                   |
-| ----------------------------------------- | ------------------------------ |
-| `join({ teamId, playerId, playerName? })` | 参加を要求されたとき           |
-| `leave({ teamId, playerId })`             | 脱退を要求されたとき           |
-| `setTeamName({ teamId, teamName })`       | チーム名の登録を要求されたとき |
+`backend.update(teams)` は、所属かチーム名が変わるたびに呼ばれます。受け取る値は、メンバーのいる全チームの現在の状態です。差分ではないので、前の内容と置き換えてください。全員が脱退すると空配列になります。
 
-いずれも `{ ok, teamId, reason? }` の Promise を返してください。省略したメソッドは、コンテンツからは `NotSupported` になります。`reason` は [`@multi-indiegame/akashic-team` の一覧](../akashic-team#callback-の結果)から選びます。例外を投げた場合は `Unknown` としてコンテンツに返ります。
+短い間隔で所属が変わると、`update` も同じ回数だけ呼ばれます。保存や送信の負荷が問題になる場合は、最新の状態だけを間隔を空けて処理してください。
 
-要求は 1 つずつ、前の Promise が完了してから渡されます。完了しない Promise を返すと以降の要求が処理されないので、通信にはタイムアウトを設けてください。
+| 項目                 | 内容                                           |
+| -------------------- | ---------------------------------------------- |
+| `teamId`             | チームの id。`TEAM_ID_PATTERN` に合う文字列    |
+| `name`               | チーム名。登録が無ければ `teamId`              |
+| `members[].playerId` | メンバーの playerId。参加した順                |
+| `members[].name`     | コンテンツが申告した表示名。申告が無ければ無し |
 
-形式に合わない `teamId` とチーム名は `InvalidTeam` としてコンテンツに返り、`backend` は呼ばれません。形式に合わない `playerName` は `undefined` になります。
+形式に合わないチームとメンバーは、除いてから渡されます。
 
 ### `plugin.createExternal()`
 
-`g.game.external.team` に入れるオブジェクトを返します。`AkashicGameView` に登録する場合は呼ぶ必要はありません。
-
-### `buildTeamNotificationEvent(change)`
-
-プレイに注入する MessageEvent を返します。`change` は次のいずれかです。
-
-- `{ action: "joined", teamId, playerId }`
-- `{ action: "left", teamId, playerId }`
-- `{ action: "named", teamId, teamName }`
-
-### `decodeTeamNotification(senderPlayerId, data)`
-
-MessageEvent がこの拡張の通知なら内容を、違えば `null` を返します。
+`g.game.external.team` に入れるオブジェクトを返します。
 
 ## ライセンス
 
