@@ -1,0 +1,31 @@
+{
+  "name": "akashic-team-workspace",
+  "private": true,
+  "description": "チームの所属を実行基盤へ伝える Akashic Engine 拡張",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/multi-indiegame/akashic-team.git"
+  },
+  "license": "MIT",
+  "workspaces": [
+    "packages/akashic-team",
+    "packages/akashic-team-plugin",
+    "packages/akashic-team-serve",
+    "packages/akashic-team-serve-coe"
+  ],
+  "scripts": {
+    "build": "npm run build -w @multi-indiegame/akashic-team && npm run build -w @multi-indiegame/akashic-team-plugin && npm run build -w @multi-indiegame/akashic-team-serve && npm run build -w @multi-indiegame/akashic-team-serve-coe",
+    "clean": "rimraf packages/*/lib",
+    "format": "prettier --write .",
+    "version-packages": "changeset version && npm install --package-lock-only"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.0.2",
+    "prettier": "^3.9.6",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.7.2"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true
+  }
+}
